@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import math
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -147,7 +148,12 @@ class Trainer:
             start_step=int(self.loop_state.step) if train else 0,
             index_path=index_path,
         )
-        max_steps = self.cfg.max_steps - int(self.loop_state.step) if train else self.cfg.eval.max_batches
+        if train:
+            max_steps = self.cfg.max_steps - int(self.loop_state.step)
+        elif self.cfg.eval.max_batches < 0:
+            max_steps = max(1, math.ceil(len(dataset) / self.cfg.data.global_batch_size))
+        else:
+            max_steps = self.cfg.eval.max_batches
         return iterator.iter_batches(max_steps=max_steps)
 
     def _build_train_step(self):
@@ -343,16 +349,40 @@ class Trainer:
 
     def evaluate(self) -> dict[str, float]:
         iterator = self._data_iterator(train=False)
-        losses = []
+        total_tokens = 0.0
+        weighted_sums = {
+            "loss": 0.0,
+            "ce_loss": 0.0,
+            "z_loss": 0.0,
+        }
         for _, batch_np, _ in iterator:
             batch = self.partitioner.globalize_batch(batch_np)
             metrics = self._compiled_eval_step(self.graphdef, self.loop_state.nnx_state, batch)
-            losses.append(float(jax.device_get(metrics["loss"])))
-        mean_loss = float(np.mean(losses)) if losses else float("nan")
+            metrics_host = {key: float(jax.device_get(value)) for key, value in metrics.items()}
+            batch_tokens = metrics_host["tokens"]
+            total_tokens += batch_tokens
+            for key in weighted_sums:
+                weighted_sums[key] += metrics_host[key] * batch_tokens
+        eval_metrics = {
+            key: (value / total_tokens if total_tokens > 0 else float("nan"))
+            for key, value in weighted_sums.items()
+        }
+        eval_metrics["tokens"] = total_tokens
+        eval_metrics["perplexity"] = float(np.exp(eval_metrics["ce_loss"])) if total_tokens > 0 else float("nan")
         if self.process_index == 0:
-            self._log_wandb({"eval/loss": mean_loss}, step=int(self.loop_state.step))
-            console.log(f"eval_loss={mean_loss:.4f}")
-        return {"loss": mean_loss}
+            self._log_wandb({f"eval/{key}": value for key, value in eval_metrics.items()}, step=int(self.loop_state.step))
+            console.log(
+                " ".join(
+                    [
+                        f"eval_loss={eval_metrics['loss']:.4f}",
+                        f"eval_ce_loss={eval_metrics['ce_loss']:.4f}",
+                        f"eval_z_loss={eval_metrics['z_loss']:.4f}",
+                        f"eval_ppl={eval_metrics['perplexity']:.4f}",
+                        f"eval_tokens={int(total_tokens)}",
+                    ]
+                )
+            )
+        return eval_metrics
 
     def save_checkpoint(self):
         self.checkpoints.save(
