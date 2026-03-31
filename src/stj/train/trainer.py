@@ -31,14 +31,19 @@ class Trainer:
         initialize_distributed(cfg.partition)
         self.process_count = jax.process_count()
         self.process_index = jax.process_index()
+        self.partitioner = Partitioner(cfg.partition)
         self.wandb_run = None
         local_batch_size = cfg.data.global_batch_size // self.process_count
         if local_batch_size % cfg.data.microbatch_size != 0:
             raise ValueError("Per-process batch size must be divisible by microbatch_size")
+        if cfg.data.microbatch_size % self.partitioner.data_parallel_size != 0:
+            raise ValueError(
+                "microbatch_size must be divisible by the data-parallel shard count "
+                f"({self.partitioner.data_parallel_size})"
+            )
         self.local_batch_size = local_batch_size
         self.microbatch_size = cfg.data.microbatch_size
-        self.partitioner = Partitioner(cfg.partition)
-        self.model = OLMoJax(cfg.model, remat=cfg.remat, rngs=nnx.Rngs(cfg.seed))
+        self.model = OLMoJax(cfg.model, rngs=nnx.Rngs(cfg.seed), remat_mode=cfg.remat)
         self.optimizer, self.schedule = build_optimizer(self.model, cfg)
         self.graphdef, nnx_state = nnx.split((self.model, self.optimizer))
         self.loop_state = TrainLoopState.create(nnx_state=nnx_state, seed=cfg.seed)

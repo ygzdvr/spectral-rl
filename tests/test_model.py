@@ -42,7 +42,7 @@ def test_forward_attn_with_remat():
         max_sequence_length=8,
         block_type=BlockType.attn,
     )
-    model = OLMoJax(cfg, remat="full", rngs=nnx.Rngs(0))
+    model = OLMoJax(cfg, rngs=nnx.Rngs(0), remat_mode="full")
     input_ids = jnp.arange(16, dtype=jnp.int32).reshape(2, 8) % cfg.vocab_size
     output = model(input_ids, deterministic=True)
     assert output["logits"].shape == (2, 8, cfg.vocab_size)
