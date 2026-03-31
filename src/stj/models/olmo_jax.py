@@ -6,7 +6,7 @@ import jax
 import jax.numpy as jnp
 from flax import nnx
 
-from stj.config import ModelConfig
+from stj.config import ModelConfig, dtype_from_name
 
 from .blocks import BlockFactory
 from .common import LearnedPositionEmbedding, RMSNorm, TokenEmbedding, dropout
@@ -42,6 +42,7 @@ class OLMoJax(nnx.Module):
             positions = jnp.arange(seq_len)[None, :]
             x = x + self.wpe(positions)
         x = dropout(x, self.config.embedding_dropout, deterministic, dropout_key)
+        x = x.astype(dtype_from_name(self.config.compute_dtype))
         hidden_states = []
         block_keys = (
             jax.random.split(dropout_key, self.config.n_layers)
@@ -74,6 +75,7 @@ class OLMoJax(nnx.Module):
             if return_hidden_states:
                 hidden_states.append(x)
         x = self.ln_f(x)
+        x = x.astype(jnp.float32)
         logits = (
             self.wte.attend(x)
             if self.config.tie_embeddings

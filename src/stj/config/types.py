@@ -125,6 +125,7 @@ class ModelConfig(BaseConfig):
     mamba_ngroups: int = 1
     mamba_chunk_size: int = 256
     mamba_version: int = 1
+    compute_dtype: str = "bf16"
 
 
 @dataclass
