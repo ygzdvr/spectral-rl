@@ -9,7 +9,14 @@ from flax import nnx
 from stj.config import ModelConfig, dtype_from_name
 
 from .blocks import BlockFactory
-from .common import LearnedPositionEmbedding, RMSNorm, TokenEmbedding, dropout
+from .common import (
+    LearnedPositionEmbedding,
+    RMSNorm,
+    TokenEmbedding,
+    build_attention_bias_base,
+    build_rope_cache,
+    dropout,
+)
 
 
 class OLMoJax(nnx.Module):
@@ -44,6 +51,16 @@ class OLMoJax(nnx.Module):
             x = x + self.wpe(positions)
         x = dropout(x, self.config.embedding_dropout, deterministic, dropout_key)
         x = x.astype(dtype_from_name(self.config.compute_dtype))
+        rope_cache = None
+        if self.config.rope:
+            rope_cache = build_rope_cache(seq_len, self.config.d_model // self.config.n_heads, dtype=x.dtype)
+        attention_bias_base = build_attention_bias_base(
+            seq_len,
+            n_heads=self.config.n_heads,
+            sliding_window=self.config.sliding_window,
+            use_alibi=self.config.alibi,
+            dtype=x.dtype,
+        )
         hidden_states = []
         block_keys = (
             jax.random.split(dropout_key, self.config.n_layers)
@@ -55,6 +72,8 @@ class OLMoJax(nnx.Module):
                 def block_fn(x, attention_mask, attention_bias, document_ids):
                     return block(
                         x,
+                        rope_cache=rope_cache,
+                        attention_bias_base=attention_bias_base,
                         attention_mask=attention_mask,
                         attention_bias=attention_bias,
                         document_ids=document_ids,
@@ -66,6 +85,8 @@ class OLMoJax(nnx.Module):
             else:
                 x = block(
                     x,
+                    rope_cache=rope_cache,
+                    attention_bias_base=attention_bias_base,
                     attention_mask=attention_mask,
                     attention_bias=attention_bias,
                     document_ids=document_ids,

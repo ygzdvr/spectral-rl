@@ -27,6 +27,8 @@ class MultiHeadAttention(nnx.Module):
         self,
         x: jax.Array,
         *,
+        rope_cache: Optional[tuple[jax.Array, jax.Array]] = None,
+        attention_bias_base: Optional[jax.Array] = None,
         attention_mask: Optional[jax.Array] = None,
         attention_bias: Optional[jax.Array] = None,
         document_ids: Optional[jax.Array] = None,
@@ -36,20 +38,18 @@ class MultiHeadAttention(nnx.Module):
         k = self.k_proj(x).reshape(bsz, seq_len, self.config.n_heads, self.head_dim).transpose(0, 2, 1, 3)
         v = self.v_proj(x).reshape(bsz, seq_len, self.config.n_heads, self.head_dim).transpose(0, 2, 1, 3)
         if self.config.rope:
-            q, k = apply_rope(q, k)
+            q, k = apply_rope(q, k, rope_cache=rope_cache)
         logits = jnp.einsum("bhqd,bhkd->bhqk", q, k) / math.sqrt(self.head_dim)
+        if attention_bias_base is None:
+            raise ValueError("attention_bias_base must be provided")
         bias = attention_bias_from_inputs(
-            seq_len,
-            n_heads=self.config.n_heads,
-            sliding_window=self.config.sliding_window,
+            base_bias=attention_bias_base,
             attention_mask=attention_mask,
             attention_bias=attention_bias,
             document_ids=document_ids,
-            use_alibi=self.config.alibi,
             dtype=logits.dtype,
         )
         weights = jax.nn.softmax(logits + bias, axis=-1)
         output = jnp.einsum("bhqk,bhkd->bhqd", weights, v)
         output = output.transpose(0, 2, 1, 3).reshape(bsz, seq_len, self.config.d_model)
         return self.out_proj(output)
-

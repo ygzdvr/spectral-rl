@@ -241,12 +241,11 @@ class Trainer:
                 tokens_seen=loop_state.tokens_seen + total_tokens,
                 examples_seen=loop_state.examples_seen + batch_size,
             )
-            grad_tree = nnx.to_pure_dict(avg_grads)
             metrics = {
                 "loss": avg_loss,
                 "ce_loss": avg_ce,
                 "z_loss": avg_z,
-                "grad_norm": global_norm_from_pure_tree(grad_tree),
+                "grad_norm": global_norm_from_pure_tree(avg_grads),
                 "lr": current_learning_rate(schedule, loop_state.step),
                 "tokens_seen": next_loop_state.tokens_seen,
             }
@@ -328,7 +327,10 @@ class Trainer:
                 self._write_indices(step, indices)
                 batch = self.partitioner.globalize_batch(batch_np)
                 self.loop_state, metrics = self._compiled_train_step(self.graphdef, self.loop_state, batch)
-                metrics_host = {key: float(jax.device_get(value)) for key, value in metrics.items()}
+                metrics_host = {
+                    key: float(value)
+                    for key, value in jax.device_get(metrics).items()
+                }
                 if self.process_index == 0:
                     self._log_wandb({f"train/{key}": value for key, value in metrics_host.items()}, step=step)
                 if step % self.cfg.log_every == 0 and self.process_index == 0:
@@ -348,12 +350,14 @@ class Trainer:
 
     def evaluate(self) -> dict[str, float]:
         iterator = self._data_iterator(train=False)
-        losses = []
+        total_loss = jnp.zeros((), dtype=jnp.float32)
+        total_batches = 0
         for _, batch_np, _ in iterator:
             batch = self.partitioner.globalize_batch(batch_np)
             metrics = self._compiled_eval_step(self.graphdef, self.loop_state.nnx_state, batch)
-            losses.append(float(jax.device_get(metrics["loss"])))
-        mean_loss = float(np.mean(losses)) if losses else float("nan")
+            total_loss = total_loss + metrics["loss"]
+            total_batches += 1
+        mean_loss = float(jax.device_get(total_loss / total_batches)) if total_batches else float("nan")
         if self.process_index == 0:
             self._log_wandb({"eval/loss": mean_loss}, step=int(self.loop_state.step))
             console.log(f"eval_loss={mean_loss:.4f}")
