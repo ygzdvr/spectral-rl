@@ -2,6 +2,8 @@ from pathlib import Path
 import sys
 import types
 
+import numpy as np
+
 from stj.config import TrainConfig
 from stj.train import Trainer
 
@@ -108,3 +110,21 @@ def test_training_wandb_offline_smoke(tmp_path: Path):
     assert init_kwargs["name"] == "wandb-offline"
     assert any("train/loss" in metrics for metrics, _ in logged)
     assert logged[-1][0] == {"finished": 1.0}
+
+
+def test_sum_across_processes_aggregates_all_hosts(monkeypatch):
+    trainer = Trainer.__new__(Trainer)
+    trainer.process_count = 2
+
+    def fake_process_allgather(metrics):
+        assert metrics == {"tokens": np.asarray(5.0), "loss": np.asarray(12.5)}
+        return {
+            "tokens": np.asarray([5.0, 7.0]),
+            "loss": np.asarray([12.5, 20.5]),
+        }
+
+    monkeypatch.setattr("stj.train.trainer.multihost_utils.process_allgather", fake_process_allgather)
+
+    reduced = trainer._sum_across_processes({"tokens": 5.0, "loss": 12.5})
+
+    assert reduced == {"tokens": 12.0, "loss": 33.0}

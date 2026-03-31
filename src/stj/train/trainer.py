@@ -9,6 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from flax import nnx
+from jax.experimental import multihost_utils
 from rich.console import Console
 
 from stj.checkpoint import OrbaxManager
@@ -319,6 +320,17 @@ class Trainer:
             serialized = ",".join(str(int(i)) for i in indices.tolist())
             f.write(f"{step}\t{serialized}\n")
 
+    def _sum_across_processes(self, metrics: dict[str, float]) -> dict[str, float]:
+        if self.process_count == 1:
+            return metrics
+        gathered = multihost_utils.process_allgather(
+            {key: np.asarray(value, dtype=np.float64) for key, value in metrics.items()}
+        )
+        return {
+            key: float(np.asarray(values, dtype=np.float64).sum())
+            for key, values in gathered.items()
+        }
+
     def train(self, max_steps: int | None = None) -> None:
         target_steps = max_steps or self.cfg.max_steps
         iterator = self._data_iterator(train=True)
@@ -363,9 +375,16 @@ class Trainer:
             total_tokens += batch_tokens
             for key in weighted_sums:
                 weighted_sums[key] += metrics_host[key] * batch_tokens
+        global_totals = self._sum_across_processes(
+            {
+                "tokens": total_tokens,
+                **weighted_sums,
+            }
+        )
+        total_tokens = global_totals["tokens"]
         eval_metrics = {
-            key: (value / total_tokens if total_tokens > 0 else float("nan"))
-            for key, value in weighted_sums.items()
+            key: (global_totals[key] / total_tokens if total_tokens > 0 else float("nan"))
+            for key in weighted_sums
         }
         eval_metrics["tokens"] = total_tokens
         eval_metrics["perplexity"] = float(np.exp(eval_metrics["ce_loss"])) if total_tokens > 0 else float("nan")
