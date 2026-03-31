@@ -143,9 +143,10 @@ class RMSNorm(nnx.Module):
         self.eps = eps
 
     def __call__(self, x: jax.Array) -> jax.Array:
+        orig_dtype = x.dtype
         x = x.astype(jnp.float32)
         rms = jnp.sqrt(jnp.mean(jnp.square(x), axis=-1, keepdims=True) + self.eps)
-        return (x / rms) * self.scale
+        return ((x / rms) * self.scale).astype(orig_dtype)
 
 
 class FeedForward(nnx.Module):

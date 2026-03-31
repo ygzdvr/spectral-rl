@@ -331,9 +331,10 @@ class _GatedRMSNorm(nnx.Module):
         self.eps = eps
 
     def __call__(self, y: jax.Array, z: jax.Array) -> jax.Array:
+        orig_dtype = y.dtype
         x = (y * jax.nn.silu(z)).astype(jnp.float32)
         rms = jnp.sqrt(jnp.mean(jnp.square(x), axis=-1, keepdims=True) + self.eps)
-        return (x / rms) * self.scale
+        return ((x / rms) * self.scale).astype(orig_dtype)
 
 
 # ---------------------------------------------------------------------------
