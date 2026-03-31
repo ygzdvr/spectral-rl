@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -30,6 +31,7 @@ class Trainer:
         initialize_distributed(cfg.partition)
         self.process_count = jax.process_count()
         self.process_index = jax.process_index()
+        self.wandb_run = None
         local_batch_size = cfg.data.global_batch_size // self.process_count
         if local_batch_size % cfg.data.microbatch_size != 0:
             raise ValueError("Per-process batch size must be divisible by microbatch_size")
@@ -56,6 +58,43 @@ class Trainer:
                 loop_state=self.loop_state,
             )
             self.graphdef, self.loop_state = self._refresh_graph_state()
+
+        self._init_wandb()
+
+    def _init_wandb(self) -> None:
+        if not self.cfg.wandb.enabled or self.process_index != 0:
+            return
+
+        try:
+            wandb = importlib.import_module("wandb")
+        except ImportError as exc:
+            raise RuntimeError("wandb logging is enabled but the 'wandb' package is not installed") from exc
+
+        init_kwargs = {
+            "project": self.cfg.wandb.project,
+            "name": self.cfg.run_name,
+            "config": self.cfg.asdict(),
+            "mode": self.cfg.wandb.mode,
+            "tags": self.cfg.wandb.tags,
+            "resume": "allow",
+            "id": self.cfg.run_name,
+        }
+        if self.cfg.wandb.entity:
+            init_kwargs["entity"] = self.cfg.wandb.entity
+        if self.cfg.wandb.dir:
+            init_kwargs["dir"] = self.cfg.wandb.dir
+        self.wandb_run = wandb.init(**init_kwargs)
+
+    def _log_wandb(self, metrics: dict[str, float], step: int) -> None:
+        if self.wandb_run is None:
+            return
+        self.wandb_run.log(metrics, step=step)
+
+    def _finish_wandb(self) -> None:
+        if self.wandb_run is None:
+            return
+        self.wandb_run.finish()
+        self.wandb_run = None
 
     def _refresh_graph_state(self):
         _, nnx_state = nnx.split((self.model, self.optimizer))
@@ -277,25 +316,30 @@ class Trainer:
     def train(self, max_steps: int | None = None) -> None:
         target_steps = max_steps or self.cfg.max_steps
         iterator = self._data_iterator(train=True)
-        for step, batch_np, indices in iterator:
-            if step >= target_steps:
-                break
-            self._write_indices(step, indices)
-            batch = self.partitioner.globalize_batch(batch_np)
-            self.loop_state, metrics = self._compiled_train_step(self.graphdef, self.loop_state, batch)
-            metrics_host = {key: float(jax.device_get(value)) for key, value in metrics.items()}
-            if step % self.cfg.log_every == 0 and self.process_index == 0:
-                console.log(
-                    f"step={step:05d} "
-                    f"loss={metrics_host['loss']:.4f} "
-                    f"lr={metrics_host['lr']:.6f} "
-                    f"grad_norm={metrics_host['grad_norm']:.4f}"
-                )
-            if (step + 1) % self.cfg.checkpoint.save_every == 0:
-                self.save_checkpoint()
-            if (step + 1) % self.cfg.eval.eval_every == 0:
-                self.evaluate()
-        self.save_checkpoint()
+        try:
+            for step, batch_np, indices in iterator:
+                if step >= target_steps:
+                    break
+                self._write_indices(step, indices)
+                batch = self.partitioner.globalize_batch(batch_np)
+                self.loop_state, metrics = self._compiled_train_step(self.graphdef, self.loop_state, batch)
+                metrics_host = {key: float(jax.device_get(value)) for key, value in metrics.items()}
+                if self.process_index == 0:
+                    self._log_wandb({f"train/{key}": value for key, value in metrics_host.items()}, step=step)
+                if step % self.cfg.log_every == 0 and self.process_index == 0:
+                    console.log(
+                        f"step={step:05d} "
+                        f"loss={metrics_host['loss']:.4f} "
+                        f"lr={metrics_host['lr']:.6f} "
+                        f"grad_norm={metrics_host['grad_norm']:.4f}"
+                    )
+                if (step + 1) % self.cfg.checkpoint.save_every == 0:
+                    self.save_checkpoint()
+                if (step + 1) % self.cfg.eval.eval_every == 0:
+                    self.evaluate()
+            self.save_checkpoint()
+        finally:
+            self._finish_wandb()
 
     def evaluate(self) -> dict[str, float]:
         iterator = self._data_iterator(train=False)
@@ -306,6 +350,7 @@ class Trainer:
             losses.append(float(jax.device_get(metrics["loss"])))
         mean_loss = float(np.mean(losses)) if losses else float("nan")
         if self.process_index == 0:
+            self._log_wandb({"eval/loss": mean_loss}, step=int(self.loop_state.step))
             console.log(f"eval_loss={mean_loss:.4f}")
         return {"loss": mean_loss}
 

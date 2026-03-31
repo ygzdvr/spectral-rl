@@ -1,4 +1,6 @@
 from pathlib import Path
+import sys
+import types
 
 from stj.config import TrainConfig
 from stj.train import Trainer
@@ -39,3 +41,70 @@ def test_training_smoke(tmp_path: Path):
     assert latest is not None
     assert latest.exists()
 
+
+def test_training_wandb_offline_smoke(tmp_path: Path):
+    logged: list[tuple[dict[str, float], int | None]] = []
+    init_kwargs: dict[str, object] = {}
+
+    class DummyRun:
+        def log(self, metrics, step=None):
+            logged.append((dict(metrics), step))
+
+        def finish(self):
+            logged.append(({"finished": 1.0}, None))
+
+    wandb_stub = types.SimpleNamespace(
+        init=lambda **kwargs: init_kwargs.update(kwargs) or DummyRun(),
+    )
+    original_wandb = sys.modules.get("wandb")
+    sys.modules["wandb"] = wandb_stub
+
+    try:
+        cfg = TrainConfig.new(
+            run_name="wandb-offline",
+            max_steps=2,
+            log_every=1,
+            model={
+                "vocab_size": 64,
+                "d_model": 32,
+                "n_layers": 2,
+                "n_heads": 4,
+                "max_sequence_length": 8,
+                "block_type": "attn_stu_mamba",
+                "stu_num_eigh": 4,
+                "mamba_expand": 2,
+            },
+            data={
+                "global_batch_size": 4,
+                "microbatch_size": 2,
+            },
+            checkpoint={
+                "save_dir": str(tmp_path / "run-wandb"),
+                "save_every": 10,
+                "keep_last": 2,
+            },
+            eval={
+                "eval_every": 10,
+                "max_batches": 1,
+            },
+            wandb={
+                "enabled": True,
+                "mode": "offline",
+                "project": "test-project",
+                "dir": str(tmp_path / "wandb"),
+                "tags": ["smoke"],
+            },
+        )
+        trainer = Trainer(cfg)
+        trainer.train(max_steps=2)
+    finally:
+        if original_wandb is None:
+            sys.modules.pop("wandb", None)
+        else:
+            sys.modules["wandb"] = original_wandb
+
+    assert init_kwargs["mode"] == "offline"
+    assert init_kwargs["project"] == "test-project"
+    assert init_kwargs["name"] == "wandb-offline"
+    assert any("train/loss" in metrics for metrics, _ in logged)
+    assert logged[-1][0] == {"finished": 1.0}

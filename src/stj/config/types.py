@@ -196,6 +196,16 @@ class EvalConfig(BaseConfig):
 
 
 @dataclass
+class WandbConfig(BaseConfig):
+    enabled: bool = False
+    mode: str = "online"
+    project: str = "spectral-transformer-jax"
+    entity: Optional[str] = None
+    dir: Optional[str] = None
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
 class TrainConfig(BaseConfig):
     run_name: str = "spectral-transformer-jax"
     seed: int = 0
@@ -213,6 +223,7 @@ class TrainConfig(BaseConfig):
     checkpoint: CheckpointConfig = field(default_factory=CheckpointConfig)
     partition: PartitionConfig = field(default_factory=PartitionConfig)
     eval: EvalConfig = field(default_factory=EvalConfig)
+    wandb: WandbConfig = field(default_factory=WandbConfig)
 
     @property
     def local_batch_size(self) -> int:
