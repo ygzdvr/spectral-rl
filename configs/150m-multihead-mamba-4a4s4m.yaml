@@ -3,7 +3,7 @@ seed: 6198
 compute_dtype: bf16
 param_dtype: fp32
 optimizer_dtype: fp32
-remat: none
+remat: full
 max_steps: 14300
 log_every: 10
 z_loss_multiplier: 1.0e-05
@@ -59,8 +59,8 @@ data:
   eval_paths:
     - /scratch/gpfs/EHAZAN/tharuntk/OLMo-data/eval-data/perplexity/v3_small_gptneox20b/dolma_wiki/val/part-0-00000.npy
     - /scratch/gpfs/EHAZAN/tharuntk/OLMo-data/eval-data/perplexity/v3_small_gptneox20b/wikitext_103/val/part-0-00000.npy
-  global_batch_size: 1024
-  microbatch_size: 4
+  global_batch_size: 128
+  microbatch_size: 16
   shuffle: true
   seed: 6198
   memmap_dtype: uint16
