@@ -35,10 +35,17 @@ def build_rope_cache(seq_len: int, dim: int, dtype=jnp.float32) -> tuple[jax.Arr
     return cos, sin
 
 
-def apply_rope(q: jax.Array, k: jax.Array) -> tuple[jax.Array, jax.Array]:
-    seq_len = q.shape[-2]
-    head_dim = q.shape[-1]
-    cos, sin = build_rope_cache(seq_len, head_dim, dtype=q.dtype)
+def apply_rope(
+    q: jax.Array,
+    k: jax.Array,
+    *,
+    rope_cache: Optional[tuple[jax.Array, jax.Array]] = None,
+) -> tuple[jax.Array, jax.Array]:
+    if rope_cache is None:
+        seq_len = q.shape[-2]
+        head_dim = q.shape[-1]
+        rope_cache = build_rope_cache(seq_len, head_dim, dtype=q.dtype)
+    cos, sin = rope_cache
     cos = cos[None, None, :, :]
     sin = sin[None, None, :, :]
     return q * cos + rotate_half(q) * sin, k * cos + rotate_half(k) * sin
@@ -55,14 +62,11 @@ def alibi_slopes(n_heads: int, dtype=jnp.float32) -> jax.Array:
     return slopes[:n_heads]
 
 
-def attention_bias_from_inputs(
+def build_attention_bias_base(
     seq_len: int,
     *,
     n_heads: int,
     sliding_window: Optional[int],
-    attention_mask: Optional[jax.Array],
-    attention_bias: Optional[jax.Array],
-    document_ids: Optional[jax.Array],
     use_alibi: bool,
     dtype=jnp.float32,
 ) -> jax.Array:
@@ -75,6 +79,25 @@ def attention_bias_from_inputs(
     bias = jnp.where(causal, 0.0, neg_inf).astype(dtype)
     bias = bias[None, None, :, :]
 
+    if use_alibi:
+        slopes = alibi_slopes(n_heads, dtype=dtype)[:, None, None]
+        distance = (q_positions[:, None] - k_positions[None, :]).astype(dtype)
+        distance = jnp.where(distance >= 0, -distance, 0.0)
+        bias = bias + slopes[None, :, :, :] * distance[None, None, :, :]
+    return bias
+
+
+def attention_bias_from_inputs(
+    *,
+    base_bias: jax.Array,
+    attention_mask: Optional[jax.Array],
+    attention_bias: Optional[jax.Array],
+    document_ids: Optional[jax.Array],
+    dtype=jnp.float32,
+) -> jax.Array:
+    neg_inf = jnp.array(-1e30, dtype=dtype)
+    bias = base_bias.astype(dtype)
+
     if attention_mask is not None:
         mask = attention_mask.astype(bool)
         key_mask = mask[:, None, None, :]
@@ -86,12 +109,6 @@ def attention_bias_from_inputs(
         same_doc = document_ids[:, None, :, None] == document_ids[:, None, None, :]
         doc_bias = jnp.where(same_doc, 0.0, neg_inf)
         bias = bias + doc_bias.astype(dtype)
-
-    if use_alibi:
-        slopes = alibi_slopes(n_heads, dtype=dtype)[:, None, None]
-        distance = (q_positions[:, None] - k_positions[None, :]).astype(dtype)
-        distance = jnp.where(distance >= 0, -distance, 0.0)
-        bias = bias + slopes[None, :, :, :] * distance[None, None, :, :]
 
     if attention_bias is not None:
         if attention_bias.ndim == 3:
@@ -171,4 +188,3 @@ class FeedForward(nnx.Module):
             else:
                 hidden = jax.nn.gelu(hidden)
         return self.down_proj(hidden)
-

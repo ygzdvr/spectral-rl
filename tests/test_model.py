@@ -33,6 +33,21 @@ def test_forward_stu_mamba_mix():
     _run_forward(BlockType.attn_stu_mamba)
 
 
+def test_forward_attn_with_remat():
+    cfg = ModelConfig(
+        vocab_size=64,
+        d_model=32,
+        n_layers=2,
+        n_heads=4,
+        max_sequence_length=8,
+        block_type=BlockType.attn,
+    )
+    model = OLMoJax(cfg, remat="full", rngs=nnx.Rngs(0))
+    input_ids = jnp.arange(16, dtype=jnp.int32).reshape(2, 8) % cfg.vocab_size
+    output = model(input_ids, deterministic=True)
+    assert output["logits"].shape == (2, 8, cfg.vocab_size)
+
+
 def test_mamba2_grouped_heads_forward():
     cfg = ModelConfig(
         d_model=32,
