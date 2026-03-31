@@ -6,3 +6,4 @@ runs/
 exports/
 wandb/
 *.egg-info/
+.claude/worktrees/
