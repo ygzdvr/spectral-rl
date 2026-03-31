@@ -23,6 +23,9 @@ cd spectral-transformer-jax
 uv run --with ".[dev]" python scripts/train.py configs/tiny.yaml
 ```
 
+To enable Weights & Biases logging, pass overrides such as `wandb.enabled=true wandb.mode=offline`.
+Set `wandb.mode=online` for normal synced runs. WandB is initialized on process 0 only.
+
 To point the trainer at real data, set `data.train_paths` and optionally `data.eval_paths` in your YAML config.
 Each memmap file is expected to store fixed-length token records of size `max_sequence_length + 1`, so each row can
 be split into `input_ids` and next-token `labels`.
@@ -43,4 +46,3 @@ be split into `input_ids` and next-token `labels`.
 - The export path is intentionally edge-only and does not make Torch a runtime dependency.
 - The mixed blocks preserve the same dials as the original repo, but the exact numerical implementation is clean-room
   JAX code rather than a line-by-line Torch port.
-
