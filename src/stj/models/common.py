@@ -1,0 +1,173 @@
+from __future__ import annotations
+
+import math
+from typing import Optional
+
+import jax
+import jax.numpy as jnp
+from flax import nnx
+
+
+def dropout(x: jax.Array, rate: float, deterministic: bool, key: Optional[jax.Array]) -> jax.Array:
+    if deterministic or rate <= 0.0:
+        return x
+    if key is None:
+        raise ValueError("Dropout requires a PRNG key when deterministic=False")
+    keep_prob = 1.0 - rate
+    mask = jax.random.bernoulli(key, keep_prob, shape=x.shape)
+    return jnp.where(mask, x / keep_prob, 0.0)
+
+
+def rotate_half(x: jax.Array) -> jax.Array:
+    x1 = x[..., ::2]
+    x2 = x[..., 1::2]
+    out = jnp.stack((-x2, x1), axis=-1)
+    return out.reshape(x.shape)
+
+
+def build_rope_cache(seq_len: int, dim: int, dtype=jnp.float32) -> tuple[jax.Array, jax.Array]:
+    half_dim = dim // 2
+    inv_freq = 1.0 / (10000 ** (jnp.arange(0, half_dim, dtype=dtype) / float(half_dim)))
+    positions = jnp.arange(seq_len, dtype=dtype)
+    freqs = jnp.einsum("i,j->ij", positions, inv_freq)
+    cos = jnp.repeat(jnp.cos(freqs), 2, axis=-1)
+    sin = jnp.repeat(jnp.sin(freqs), 2, axis=-1)
+    return cos, sin
+
+
+def apply_rope(q: jax.Array, k: jax.Array) -> tuple[jax.Array, jax.Array]:
+    seq_len = q.shape[-2]
+    head_dim = q.shape[-1]
+    cos, sin = build_rope_cache(seq_len, head_dim, dtype=q.dtype)
+    cos = cos[None, None, :, :]
+    sin = sin[None, None, :, :]
+    return q * cos + rotate_half(q) * sin, k * cos + rotate_half(k) * sin
+
+
+def alibi_slopes(n_heads: int, dtype=jnp.float32) -> jax.Array:
+    powers = 2 ** math.floor(math.log2(n_heads))
+    base = 2 ** (-(2 ** -(math.log2(powers) - 3)))
+    slopes = jnp.power(base, jnp.arange(1, powers + 1, dtype=dtype))
+    if powers != n_heads:
+        extra = 2 ** (-(2 ** -(math.log2(2 * powers) - 3)))
+        extra_slopes = jnp.power(extra, jnp.arange(1, 1 + 2 * (n_heads - powers), 2, dtype=dtype))
+        slopes = jnp.concatenate([slopes, extra_slopes], axis=0)
+    return slopes[:n_heads]
+
+
+def attention_bias_from_inputs(
+    seq_len: int,
+    *,
+    n_heads: int,
+    sliding_window: Optional[int],
+    attention_mask: Optional[jax.Array],
+    attention_bias: Optional[jax.Array],
+    document_ids: Optional[jax.Array],
+    use_alibi: bool,
+    dtype=jnp.float32,
+) -> jax.Array:
+    neg_inf = jnp.array(-1e30, dtype=dtype)
+    q_positions = jnp.arange(seq_len)
+    k_positions = jnp.arange(seq_len)
+    causal = k_positions[None, :] <= q_positions[:, None]
+    if sliding_window is not None:
+        causal = causal & ((q_positions[:, None] - k_positions[None, :]) < sliding_window)
+    bias = jnp.where(causal, 0.0, neg_inf).astype(dtype)
+    bias = bias[None, None, :, :]
+
+    if attention_mask is not None:
+        mask = attention_mask.astype(bool)
+        key_mask = mask[:, None, None, :]
+        query_mask = mask[:, None, :, None]
+        mask_bias = jnp.where(query_mask & key_mask, 0.0, neg_inf)
+        bias = bias + mask_bias.astype(dtype)
+
+    if document_ids is not None:
+        same_doc = document_ids[:, None, :, None] == document_ids[:, None, None, :]
+        doc_bias = jnp.where(same_doc, 0.0, neg_inf)
+        bias = bias + doc_bias.astype(dtype)
+
+    if use_alibi:
+        slopes = alibi_slopes(n_heads, dtype=dtype)[:, None, None]
+        distance = (q_positions[:, None] - k_positions[None, :]).astype(dtype)
+        distance = jnp.where(distance >= 0, -distance, 0.0)
+        bias = bias + slopes[None, :, :, :] * distance[None, None, :, :]
+
+    if attention_bias is not None:
+        if attention_bias.ndim == 3:
+            attention_bias = attention_bias[:, None, :, :]
+        bias = bias + attention_bias.astype(dtype)
+    return bias
+
+
+class Dense(nnx.Module):
+    def __init__(self, in_features: int, out_features: int, *, use_bias: bool, rngs: nnx.Rngs):
+        k1 = rngs.params()
+        limit = 1.0 / math.sqrt(max(in_features, 1))
+        self.kernel = nnx.Param(
+            jax.random.uniform(k1, (in_features, out_features), minval=-limit, maxval=limit)
+        )
+        self.bias = nnx.Param(jnp.zeros((out_features,), dtype=jnp.float32)) if use_bias else None
+
+    def __call__(self, x: jax.Array) -> jax.Array:
+        y = jnp.einsum("...i,io->...o", x, self.kernel)
+        if self.bias is not None:
+            y = y + self.bias
+        return y
+
+
+class TokenEmbedding(nnx.Module):
+    def __init__(self, vocab_size: int, features: int, *, rngs: nnx.Rngs):
+        key = rngs.params()
+        self.embedding = nnx.Param(jax.random.normal(key, (vocab_size, features)) * 0.02)
+
+    def __call__(self, input_ids: jax.Array) -> jax.Array:
+        return self.embedding[input_ids]
+
+    def attend(self, x: jax.Array) -> jax.Array:
+        return jnp.einsum("...d,vd->...v", x, self.embedding)
+
+
+class LearnedPositionEmbedding(nnx.Module):
+    def __init__(self, max_length: int, features: int, *, rngs: nnx.Rngs):
+        key = rngs.params()
+        self.embedding = nnx.Param(jax.random.normal(key, (max_length, features)) * 0.01)
+
+    def __call__(self, positions: jax.Array) -> jax.Array:
+        return self.embedding[positions]
+
+
+class RMSNorm(nnx.Module):
+    def __init__(self, features: int, *, eps: float):
+        self.scale = nnx.Param(jnp.ones((features,), dtype=jnp.float32))
+        self.eps = eps
+
+    def __call__(self, x: jax.Array) -> jax.Array:
+        x = x.astype(jnp.float32)
+        rms = jnp.sqrt(jnp.mean(jnp.square(x), axis=-1, keepdims=True) + self.eps)
+        return (x / rms) * self.scale
+
+
+class FeedForward(nnx.Module):
+    def __init__(self, d_model: int, hidden_size: int, *, activation: str, use_bias: bool, rngs: nnx.Rngs):
+        self.activation = activation
+        if activation == "swiglu":
+            self.gate_proj = Dense(d_model, hidden_size, use_bias=use_bias, rngs=rngs)
+            self.up_proj = Dense(d_model, hidden_size, use_bias=use_bias, rngs=rngs)
+        else:
+            self.up_proj = Dense(d_model, hidden_size, use_bias=use_bias, rngs=rngs)
+            self.gate_proj = None
+        self.down_proj = Dense(hidden_size, d_model, use_bias=use_bias, rngs=rngs)
+
+    def __call__(self, x: jax.Array) -> jax.Array:
+        if self.activation == "swiglu":
+            gate = jax.nn.silu(self.gate_proj(x))
+            hidden = gate * self.up_proj(x)
+        else:
+            hidden = self.up_proj(x)
+            if self.activation == "relu":
+                hidden = jax.nn.relu(hidden)
+            else:
+                hidden = jax.nn.gelu(hidden)
+        return self.down_proj(hidden)
+

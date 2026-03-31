@@ -1,0 +1,67 @@
+run_name: tiny-jax-demo
+seed: 7
+compute_dtype: bf16
+param_dtype: fp32
+optimizer_dtype: fp32
+remat: none
+max_steps: 400
+log_every: 1
+
+model:
+  vocab_size: 50304
+  d_model: 64
+  n_layers: 2
+  n_heads: 4
+  max_sequence_length: 2048
+  mlp_ratio: 2.0
+  block_type: attn_stu_mamba
+  rope: true
+  alibi: false
+  sliding_window: null
+  attention_dropout: 0.0
+  residual_dropout: 0.0
+  embedding_dropout: 0.0
+  tie_embeddings: true
+  stu_num_eigh: 8
+  stu_use_hankel_L: false
+  stu_use_approx: true
+  mamba_d_state: 64
+  mamba_expand: 2
+
+optimizer:
+  optimizer_type: adamw
+  learning_rate: 0.001
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+
+scheduler:
+  scheduler_type: cosine
+  warmup_steps: 1
+  min_lr_ratio: 0.1
+
+data:
+  train_paths:
+    - /scratch/gpfs/EHAZAN/tharuntk/OLMo-data/preprocessed/olmo-mix/v1_6-decontaminated/wiki/gpt-neox-olmo-dolma-v1_5/part-0-00000.npy
+    - /scratch/gpfs/EHAZAN/tharuntk/OLMo-data/preprocessed/olmo-mix/v1_6-decontaminated/wiki/gpt-neox-olmo-dolma-v1_5/part-1-00000.npy
+  eval_paths:
+    - /scratch/gpfs/EHAZAN/tharuntk/OLMo-data/eval-data/perplexity/v3_small_gptneox20b/dolma_wiki/val/part-0-00000.npy
+  global_batch_size: 8
+  microbatch_size: 4
+  shuffle: true
+  seed: 7
+  memmap_dtype: uint16
+  save_data_indices: true
+
+checkpoint:
+  save_dir: ./runs/tiny-jax-demo
+  save_every: 2
+  keep_last: 2
+
+partition:
+  mesh_shape: [1, 1]
+  axis_names: [data, model]
+
+eval:
+  eval_every: 2
+  max_batches: 2
+

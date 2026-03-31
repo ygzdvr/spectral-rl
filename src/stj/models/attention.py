@@ -1,0 +1,55 @@
+from __future__ import annotations
+
+import math
+from typing import Optional
+
+import jax
+import jax.numpy as jnp
+from flax import nnx
+
+from stj.config import ModelConfig
+
+from .common import Dense, apply_rope, attention_bias_from_inputs
+
+
+class MultiHeadAttention(nnx.Module):
+    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs):
+        if config.d_model % config.n_heads != 0:
+            raise ValueError("d_model must be divisible by n_heads")
+        self.config = config
+        self.head_dim = config.d_model // config.n_heads
+        self.q_proj = Dense(config.d_model, config.d_model, use_bias=config.use_bias, rngs=rngs)
+        self.k_proj = Dense(config.d_model, config.d_model, use_bias=config.use_bias, rngs=rngs)
+        self.v_proj = Dense(config.d_model, config.d_model, use_bias=config.use_bias, rngs=rngs)
+        self.out_proj = Dense(config.d_model, config.d_model, use_bias=config.use_bias, rngs=rngs)
+
+    def __call__(
+        self,
+        x: jax.Array,
+        *,
+        attention_mask: Optional[jax.Array] = None,
+        attention_bias: Optional[jax.Array] = None,
+        document_ids: Optional[jax.Array] = None,
+    ) -> jax.Array:
+        bsz, seq_len, _ = x.shape
+        q = self.q_proj(x).reshape(bsz, seq_len, self.config.n_heads, self.head_dim).transpose(0, 2, 1, 3)
+        k = self.k_proj(x).reshape(bsz, seq_len, self.config.n_heads, self.head_dim).transpose(0, 2, 1, 3)
+        v = self.v_proj(x).reshape(bsz, seq_len, self.config.n_heads, self.head_dim).transpose(0, 2, 1, 3)
+        if self.config.rope:
+            q, k = apply_rope(q, k)
+        logits = jnp.einsum("bhqd,bhkd->bhqk", q, k) / math.sqrt(self.head_dim)
+        bias = attention_bias_from_inputs(
+            seq_len,
+            n_heads=self.config.n_heads,
+            sliding_window=self.config.sliding_window,
+            attention_mask=attention_mask,
+            attention_bias=attention_bias,
+            document_ids=document_ids,
+            use_alibi=self.config.alibi,
+            dtype=logits.dtype,
+        )
+        weights = jax.nn.softmax(logits + bias, axis=-1)
+        output = jnp.einsum("bhqk,bhkd->bhqd", weights, v)
+        output = output.transpose(0, 2, 1, 3).reshape(bsz, seq_len, self.config.d_model)
+        return self.out_proj(output)
+

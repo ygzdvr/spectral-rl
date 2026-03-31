@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+from typing import Optional
+
+import jax
+import jax.numpy as jnp
+from flax import nnx
+
+from stj.config import ModelConfig
+
+from .blocks import BlockFactory
+from .common import LearnedPositionEmbedding, RMSNorm, TokenEmbedding, dropout
+
+
+class OLMoJax(nnx.Module):
+    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs):
+        self.config = config
+        self.wte = TokenEmbedding(config.vocab_size, config.d_model, rngs=rngs)
+        self.ln_f = RMSNorm(config.d_model, eps=config.rms_norm_eps)
+        self.blocks = nnx.List([BlockFactory.build(config, rngs=rngs) for _ in range(config.n_layers)])
+        self.wpe = None if (config.rope or config.alibi) else LearnedPositionEmbedding(
+            config.max_sequence_length, config.d_model, rngs=rngs
+        )
+        self.ff_out = None if config.tie_embeddings else TokenEmbedding(config.vocab_size, config.d_model, rngs=rngs)
+
+    def __call__(
+        self,
+        input_ids: jax.Array,
+        *,
+        attention_mask: Optional[jax.Array] = None,
+        attention_bias: Optional[jax.Array] = None,
+        document_ids: Optional[jax.Array] = None,
+        deterministic: bool = True,
+        dropout_key: Optional[jax.Array] = None,
+        return_hidden_states: bool = False,
+    ) -> dict[str, jax.Array]:
+        seq_len = input_ids.shape[1]
+        if seq_len > self.config.max_sequence_length:
+            raise ValueError("Input sequence is longer than max_sequence_length")
+        x = self.wte(input_ids)
+        if self.wpe is not None:
+            positions = jnp.arange(seq_len)[None, :]
+            x = x + self.wpe(positions)
+        x = dropout(x, self.config.embedding_dropout, deterministic, dropout_key)
+        hidden_states = []
+        block_keys = (
+            jax.random.split(dropout_key, self.config.n_layers)
+            if dropout_key is not None
+            else [None] * self.config.n_layers
+        )
+        remat_mode = getattr(self.config, "remat", "none")
+        for block, block_key in zip(self.blocks, block_keys):
+            if remat_mode == "full":
+                def block_fn(x, attention_mask, attention_bias, document_ids):
+                    return block(
+                        x,
+                        attention_mask=attention_mask,
+                        attention_bias=attention_bias,
+                        document_ids=document_ids,
+                        deterministic=deterministic,
+                        dropout_key=block_key,
+                    )
+
+                x = jax.checkpoint(block_fn)(x, attention_mask, attention_bias, document_ids)
+            else:
+                x = block(
+                    x,
+                    attention_mask=attention_mask,
+                    attention_bias=attention_bias,
+                    document_ids=document_ids,
+                    deterministic=deterministic,
+                    dropout_key=block_key,
+                )
+            if return_hidden_states:
+                hidden_states.append(x)
+        x = self.ln_f(x)
+        logits = (
+            self.wte.attend(x)
+            if self.config.tie_embeddings
+            else self.ff_out.attend(x)
+        )
+        output = {"logits": logits}
+        if return_hidden_states:
+            output["hidden_states"] = hidden_states
+        return output
