@@ -158,6 +158,7 @@ class Trainer:
     def _build_train_step(self):
         ignore_index = self.cfg.data.ignore_index
         z_loss_multiplier = self.cfg.z_loss_multiplier
+        moe_aux_loss_coeff = self.cfg.model.moe_aux_loss_coeff
         schedule = self.schedule
         num_microbatches = self.local_batch_size // self.microbatch_size
 
@@ -189,6 +190,8 @@ class Trainer:
                     micro_batch["labels"],
                     ignore_index=ignore_index,
                     z_loss_multiplier=z_loss_multiplier,
+                    moe_aux_loss=output.get("moe_aux_loss"),
+                    moe_aux_loss_coeff=moe_aux_loss_coeff,
                 )
 
             grad_fn = jax.value_and_grad(pure_loss_fn, has_aux=True)
@@ -197,7 +200,7 @@ class Trainer:
             dropout_keys = jax.random.split(dropout_key, num_microbatches)
 
             def accum_step(carry, xs):
-                acc_grads, acc_loss, acc_ce, acc_z, acc_tokens = carry
+                acc_grads, acc_loss, acc_ce, acc_z, acc_moe, acc_tokens = carry
                 micro_batch, micro_key = xs
 
                 (loss_i, aux_i), grads_i = grad_fn(model_state, micro_batch, micro_key)
@@ -207,6 +210,7 @@ class Trainer:
                     acc_loss + loss_i,
                     acc_ce + aux_i["ce_loss"],
                     acc_z + aux_i["z_loss"],
+                    acc_moe + aux_i["moe_aux_loss"],
                     acc_tokens + aux_i["tokens"],
                 ), None
 
@@ -217,10 +221,11 @@ class Trainer:
                 jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.float32),
+                jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.int32),
             )
 
-            (acc_grads, total_loss, total_ce, total_z, total_tokens), _ = jax.lax.scan(
+            (acc_grads, total_loss, total_ce, total_z, total_moe, total_tokens), _ = jax.lax.scan(
                 accum_step,
                 init_carry,
                 (micro_batches, dropout_keys),
@@ -231,6 +236,7 @@ class Trainer:
             avg_loss = total_loss / num_microbatches
             avg_ce = total_ce / num_microbatches
             avg_z = total_z / num_microbatches
+            avg_moe = total_moe / num_microbatches
 
             optimizer.update(model, avg_grads)
             next_nnx_state = nnx.state((model, optimizer))
@@ -245,6 +251,7 @@ class Trainer:
                 "loss": avg_loss,
                 "ce_loss": avg_ce,
                 "z_loss": avg_z,
+                "moe_aux_loss": avg_moe,
                 "grad_norm": global_norm_from_pure_tree(avg_grads),
                 "lr": current_learning_rate(schedule, loop_state.step),
                 "tokens_seen": next_loop_state.tokens_seen,
@@ -256,6 +263,7 @@ class Trainer:
     def _build_eval_step(self):
         ignore_index = self.cfg.data.ignore_index
         z_loss_multiplier = self.cfg.z_loss_multiplier
+        moe_aux_loss_coeff = self.cfg.model.moe_aux_loss_coeff
         num_microbatches = self.local_batch_size // self.microbatch_size
 
         @jax.jit
@@ -269,7 +277,7 @@ class Trainer:
             micro_batches = jax.tree.map(_reshape, batch)
 
             def eval_micro(carry, micro_batch):
-                acc_loss, acc_ce, acc_z, acc_tokens = carry
+                acc_loss, acc_ce, acc_z, acc_moe, acc_tokens = carry
                 output = model(
                     micro_batch["input_ids"],
                     document_ids=micro_batch.get("document_ids"),
@@ -280,11 +288,14 @@ class Trainer:
                     micro_batch["labels"],
                     ignore_index=ignore_index,
                     z_loss_multiplier=z_loss_multiplier,
+                    moe_aux_loss=output.get("moe_aux_loss"),
+                    moe_aux_loss_coeff=moe_aux_loss_coeff,
                 )
                 return (
                     acc_loss + loss,
                     acc_ce + aux["ce_loss"],
                     acc_z + aux["z_loss"],
+                    acc_moe + aux["moe_aux_loss"],
                     acc_tokens + aux["tokens"],
                 ), None
 
@@ -292,10 +303,11 @@ class Trainer:
                 jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.float32),
+                jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.int32),
             )
 
-            (total_loss, total_ce, total_z, total_tokens), _ = jax.lax.scan(
+            (total_loss, total_ce, total_z, total_moe, total_tokens), _ = jax.lax.scan(
                 eval_micro,
                 init_carry,
                 micro_batches,
@@ -304,6 +316,7 @@ class Trainer:
                 "loss": total_loss / num_microbatches,
                 "ce_loss": total_ce / num_microbatches,
                 "z_loss": total_z / num_microbatches,
+                "moe_aux_loss": total_moe / num_microbatches,
                 "tokens": total_tokens,
             }
 

@@ -10,6 +10,7 @@ from stj.config import BlockType, ModelConfig
 from .attention import MultiHeadAttention
 from .common import FeedForward, RMSNorm, dropout
 from .mamba import Mamba2Mixer, MambaMixer
+from .moe import make_ff_or_moe
 from .stu import STUMixer
 
 
@@ -21,18 +22,11 @@ def _make_mamba_mixer(config: ModelConfig, *, rngs: nnx.Rngs) -> nnx.Module:
 
 class ResidualBlock(nnx.Module):
     def __init__(self, config: ModelConfig, *, mixer: nnx.Module, rngs: nnx.Rngs):
-        hidden = int(config.d_model * config.mlp_ratio)
         self.config = config
         self.mixer = mixer
         self.norm1 = RMSNorm(config.d_model, eps=config.rms_norm_eps)
         self.norm2 = RMSNorm(config.d_model, eps=config.rms_norm_eps)
-        self.ff = FeedForward(
-            config.d_model,
-            hidden,
-            activation=config.activation,
-            use_bias=config.use_bias,
-            rngs=rngs,
-        )
+        self.ff = make_ff_or_moe(config, rngs=rngs)
 
     def __call__(
         self,
@@ -108,7 +102,6 @@ class STUSandwichBlock(nnx.Module):
 
 class MixedBlock(nnx.Module):
     def __init__(self, config: ModelConfig, *, include_attn: bool, include_stu: bool, include_mamba: bool, rngs):
-        hidden = int(config.d_model * config.mlp_ratio)
         self.config = config
         self.include_attn = include_attn
         self.include_stu = include_stu
@@ -118,13 +111,7 @@ class MixedBlock(nnx.Module):
         self.attn = MultiHeadAttention(config, rngs=rngs) if include_attn else None
         self.stu = STUMixer(config, rngs=rngs) if include_stu else None
         self.mamba = _make_mamba_mixer(config, rngs=rngs) if include_mamba else None
-        self.ff = FeedForward(
-            config.d_model,
-            hidden,
-            activation=config.activation,
-            use_bias=config.use_bias,
-            rngs=rngs,
-        )
+        self.ff = make_ff_or_moe(config, rngs=rngs)
 
     def __call__(
         self,

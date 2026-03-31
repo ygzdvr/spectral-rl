@@ -10,6 +10,8 @@ def cross_entropy_loss(
     *,
     ignore_index: int = -100,
     z_loss_multiplier: float = 0.0,
+    moe_aux_loss: jax.Array | None = None,
+    moe_aux_loss_coeff: float = 0.0,
 ) -> tuple[jax.Array, dict[str, jax.Array]]:
     labels = labels.astype(jnp.int32)
     valid = labels != ignore_index
@@ -23,6 +25,9 @@ def cross_entropy_loss(
     if z_loss_multiplier > 0.0:
         z_term = jnp.square(jax.nn.logsumexp(logits.astype(jnp.float32), axis=-1)) * valid
         z_loss = z_loss_multiplier * (z_term.sum() / token_count)
-    total = ce_loss + z_loss
-    return total, {"ce_loss": ce_loss, "z_loss": z_loss, "tokens": token_count}
+    moe_loss = jnp.array(0.0, dtype=jnp.float32)
+    if moe_aux_loss is not None and moe_aux_loss_coeff > 0.0:
+        moe_loss = moe_aux_loss_coeff * moe_aux_loss
+    total = ce_loss + z_loss + moe_loss
+    return total, {"ce_loss": ce_loss, "z_loss": z_loss, "moe_aux_loss": moe_loss, "tokens": token_count}
 

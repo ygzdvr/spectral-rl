@@ -4,7 +4,7 @@ import pytest
 from flax import nnx
 
 from stj.config import BlockType, ModelConfig
-from stj.models import Mamba2Mixer, OLMoJax
+from stj.models import Mamba2Mixer, MoELayer, OLMoJax
 from stj.train.optim import _build_mask
 
 
@@ -72,6 +72,77 @@ def test_mamba2_requires_even_head_group_partition():
     )
     with pytest.raises(AssertionError, match="nheads=4 must be divisible by ngroups=3"):
         Mamba2Mixer(cfg, rngs=nnx.Rngs(0))
+
+
+def test_forward_attn_moe():
+    cfg = ModelConfig(
+        vocab_size=64,
+        d_model=32,
+        n_layers=2,
+        n_heads=4,
+        max_sequence_length=8,
+        block_type=BlockType.attn,
+        moe_num_experts=4,
+        moe_top_k=2,
+    )
+    model = OLMoJax(cfg, rngs=nnx.Rngs(0))
+    input_ids = jnp.arange(16, dtype=jnp.int32).reshape(2, 8) % cfg.vocab_size
+    output = model(input_ids, deterministic=True)
+    assert output["logits"].shape == (2, 8, cfg.vocab_size)
+    assert "moe_aux_loss" in output
+    assert output["moe_aux_loss"].shape == ()
+    assert float(output["moe_aux_loss"]) > 0.0
+
+
+def test_forward_multihead_moe():
+    cfg = ModelConfig(
+        vocab_size=64,
+        d_model=32,
+        n_layers=2,
+        n_heads=4,
+        max_sequence_length=8,
+        block_type=BlockType.attn_stu_mamba,
+        stu_num_eigh=4,
+        mamba_expand=2,
+        moe_num_experts=4,
+        moe_top_k=2,
+    )
+    model = OLMoJax(cfg, rngs=nnx.Rngs(0))
+    input_ids = jnp.arange(16, dtype=jnp.int32).reshape(2, 8) % cfg.vocab_size
+    output = model(input_ids, deterministic=True)
+    assert output["logits"].shape == (2, 8, cfg.vocab_size)
+    assert "moe_aux_loss" in output
+
+
+def test_moe_layer_standalone():
+    cfg = ModelConfig(
+        d_model=32,
+        mlp_ratio=4.0,
+        moe_num_experts=4,
+        moe_top_k=2,
+    )
+    moe = MoELayer(cfg, rngs=nnx.Rngs(0))
+    x = jax.random.normal(jax.random.key(0), (2, 8, 32))
+    y = moe(x)
+    assert y.shape == x.shape
+    assert float(moe.aux_loss[...]) > 0.0
+
+
+def test_no_moe_when_experts_is_one():
+    """With moe_num_experts=1, model should not return moe_aux_loss."""
+    cfg = ModelConfig(
+        vocab_size=64,
+        d_model=32,
+        n_layers=2,
+        n_heads=4,
+        max_sequence_length=8,
+        block_type=BlockType.attn,
+        moe_num_experts=1,
+    )
+    model = OLMoJax(cfg, rngs=nnx.Rngs(0))
+    input_ids = jnp.arange(16, dtype=jnp.int32).reshape(2, 8) % cfg.vocab_size
+    output = model(input_ids, deterministic=True)
+    assert "moe_aux_loss" not in output
 
 
 def test_optimizer_mask_skips_mamba_ssm_params():
