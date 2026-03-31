@@ -11,6 +11,7 @@ from .types import (
     SchedulerConfig,
     SchedulerType,
     TrainConfig,
+    WandbConfig,
     dtype_from_name,
     dtype_name,
 )
@@ -28,7 +29,7 @@ __all__ = [
     "SchedulerConfig",
     "SchedulerType",
     "TrainConfig",
+    "WandbConfig",
     "dtype_from_name",
     "dtype_name",
 ]
-
