@@ -13,8 +13,9 @@ from .common import LearnedPositionEmbedding, RMSNorm, TokenEmbedding, dropout
 
 
 class OLMoJax(nnx.Module):
-    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs):
+    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs, remat_mode: str = "none"):
         self.config = config
+        self.remat_mode = remat_mode
         self.wte = TokenEmbedding(config.vocab_size, config.d_model, rngs=rngs)
         self.ln_f = RMSNorm(config.d_model, eps=config.rms_norm_eps)
         self.blocks = nnx.List([BlockFactory.build(config, rngs=rngs) for _ in range(config.n_layers)])
@@ -49,9 +50,8 @@ class OLMoJax(nnx.Module):
             if dropout_key is not None
             else [None] * self.config.n_layers
         )
-        remat_mode = getattr(self.config, "remat", "none")
         for block, block_key in zip(self.blocks, block_keys):
-            if remat_mode == "full":
+            if self.remat_mode == "full":
                 def block_fn(x, attention_mask, attention_bias, document_ids):
                     return block(
                         x,
