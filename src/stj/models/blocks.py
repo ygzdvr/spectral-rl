@@ -155,21 +155,22 @@ class MixedBlock(nnx.Module):
 
 class BlockFactory:
     @staticmethod
-    def build(config: ModelConfig, *, rngs: nnx.Rngs) -> nnx.Module:
-        if config.block_type == BlockType.attn:
+    def build(config: ModelConfig, *, rngs: nnx.Rngs, block_type: Optional[BlockType] = None) -> nnx.Module:
+        block_type = block_type or config.block_type
+        if block_type == BlockType.attn:
             return ResidualBlock(config, mixer=MultiHeadAttention(config, rngs=rngs), rngs=rngs)
-        if config.block_type == BlockType.stu:
+        if block_type == BlockType.stu:
             return ResidualBlock(config, mixer=STUMixer(config, rngs=rngs), rngs=rngs)
-        if config.block_type == BlockType.mamba:
+        if block_type == BlockType.mamba:
             return ResidualBlock(config, mixer=_make_mamba_mixer(config, rngs=rngs), rngs=rngs)
-        if config.block_type == BlockType.stu_sandwich:
+        if block_type == BlockType.stu_sandwich:
             return STUSandwichBlock(config, rngs=rngs)
-        if config.block_type == BlockType.attn_stu:
+        if block_type == BlockType.attn_stu:
             return MixedBlock(config, include_attn=True, include_stu=True, include_mamba=False, rngs=rngs)
-        if config.block_type == BlockType.attn_mamba:
+        if block_type == BlockType.attn_mamba:
             return MixedBlock(config, include_attn=True, include_stu=False, include_mamba=True, rngs=rngs)
-        if config.block_type == BlockType.stu_mamba:
+        if block_type == BlockType.stu_mamba:
             return MixedBlock(config, include_attn=False, include_stu=True, include_mamba=True, rngs=rngs)
-        if config.block_type == BlockType.attn_stu_mamba:
+        if block_type == BlockType.attn_stu_mamba:
             return MixedBlock(config, include_attn=True, include_stu=True, include_mamba=True, rngs=rngs)
-        raise ValueError(f"Unsupported block type {config.block_type!r}")
+        raise ValueError(f"Unsupported block type {block_type!r}")

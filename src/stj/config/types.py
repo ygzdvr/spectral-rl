@@ -103,6 +103,7 @@ class ModelConfig(BaseConfig):
     mlp_ratio: float = 4.0
     activation: str = "swiglu"
     block_type: BlockType = BlockType.attn
+    layer_block_types: list[BlockType] = field(default_factory=list)
     attn_ratio: float = 1.0
     stu_ratio: float = 1.0
     mamba_ratio: float = 1.0
@@ -129,6 +130,16 @@ class ModelConfig(BaseConfig):
     moe_top_k: int = 2
     moe_aux_loss_coeff: float = 0.01
     compute_dtype: str = "bf16"
+
+    def resolved_block_types(self) -> list[BlockType]:
+        if not self.layer_block_types:
+            return [self.block_type] * self.n_layers
+        if len(self.layer_block_types) != self.n_layers:
+            raise ValueError(
+                "layer_block_types must have exactly one entry per layer: "
+                f"expected {self.n_layers}, got {len(self.layer_block_types)}"
+            )
+        return list(self.layer_block_types)
 
 
 @dataclass
