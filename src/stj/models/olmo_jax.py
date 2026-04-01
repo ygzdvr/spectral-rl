@@ -9,12 +9,21 @@ from flax import nnx
 from stj.config import ModelConfig, dtype_from_name
 
 from .blocks import BlockFactory
-from .common import LearnedPositionEmbedding, RMSNorm, TokenEmbedding, dropout
+from .common import (
+    LearnedPositionEmbedding,
+    RMSNorm,
+    TokenEmbedding,
+    build_attention_bias_base,
+    build_rope_cache,
+    dropout,
+)
+from .moe import MoEAuxLoss
 
 
 class OLMoJax(nnx.Module):
-    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs):
+    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs, remat_mode: str = "none"):
         self.config = config
+        self.remat_mode = remat_mode
         self.wte = TokenEmbedding(config.vocab_size, config.d_model, rngs=rngs)
         self.ln_f = RMSNorm(config.d_model, eps=config.rms_norm_eps)
         self.blocks = nnx.List([BlockFactory.build(config, rngs=rngs) for _ in range(config.n_layers)])
@@ -43,18 +52,29 @@ class OLMoJax(nnx.Module):
             x = x + self.wpe(positions)
         x = dropout(x, self.config.embedding_dropout, deterministic, dropout_key)
         x = x.astype(dtype_from_name(self.config.compute_dtype))
+        rope_cache = None
+        if self.config.rope:
+            rope_cache = build_rope_cache(seq_len, self.config.d_model // self.config.n_heads, dtype=x.dtype)
+        attention_bias_base = build_attention_bias_base(
+            seq_len,
+            n_heads=self.config.n_heads,
+            sliding_window=self.config.sliding_window,
+            use_alibi=self.config.alibi,
+            dtype=x.dtype,
+        )
         hidden_states = []
         block_keys = (
             jax.random.split(dropout_key, self.config.n_layers)
             if dropout_key is not None
             else [None] * self.config.n_layers
         )
-        remat_mode = getattr(self.config, "remat", "none")
         for block, block_key in zip(self.blocks, block_keys):
-            if remat_mode == "full":
+            if self.remat_mode == "full":
                 def block_fn(x, attention_mask, attention_bias, document_ids):
                     return block(
                         x,
+                        rope_cache=rope_cache,
+                        attention_bias_base=attention_bias_base,
                         attention_mask=attention_mask,
                         attention_bias=attention_bias,
                         document_ids=document_ids,
@@ -66,6 +86,8 @@ class OLMoJax(nnx.Module):
             else:
                 x = block(
                     x,
+                    rope_cache=rope_cache,
+                    attention_bias_base=attention_bias_base,
                     attention_mask=attention_mask,
                     attention_bias=attention_bias,
                     document_ids=document_ids,
@@ -84,4 +106,9 @@ class OLMoJax(nnx.Module):
         output = {"logits": logits}
         if return_hidden_states:
             output["hidden_states"] = hidden_states
+        # Collect MoE auxiliary losses from all layers
+        if self.config.moe_num_experts > 1:
+            moe_aux_state = nnx.state(self, MoEAuxLoss)
+            aux_leaves = jax.tree.leaves(moe_aux_state)
+            output["moe_aux_loss"] = sum(aux_leaves) if aux_leaves else jnp.zeros(())
         return output

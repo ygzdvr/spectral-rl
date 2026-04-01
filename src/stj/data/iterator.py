@@ -54,16 +54,9 @@ class DeterministicShardedBatchIterator:
                 batch_indices = np.concatenate(
                     [order[offset:], next_order[: self.global_batch_size - remainder]],
                     axis=0,
-                )
+            )
             local_start = self.process_index * self.local_batch_size
             local_end = (self.process_index + 1) * self.local_batch_size
             local_indices = batch_indices[local_start:local_end]
-            examples = [self.dataset[int(i)] for i in local_indices]
-            batch = {
-                "input_ids": np.stack([example["input_ids"] for example in examples], axis=0),
-                "labels": np.stack([example["labels"] for example in examples], axis=0),
-            }
-            if "document_ids" in examples[0]:
-                batch["document_ids"] = np.stack([example["document_ids"] for example in examples], axis=0)
+            batch = self.dataset.get_batch(local_indices)
             yield step, batch, local_indices
-

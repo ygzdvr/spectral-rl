@@ -33,14 +33,19 @@ class Trainer:
         initialize_distributed(cfg.partition)
         self.process_count = jax.process_count()
         self.process_index = jax.process_index()
+        self.partitioner = Partitioner(cfg.partition)
         self.wandb_run = None
         local_batch_size = cfg.data.global_batch_size // self.process_count
         if local_batch_size % cfg.data.microbatch_size != 0:
             raise ValueError("Per-process batch size must be divisible by microbatch_size")
+        if cfg.data.microbatch_size % self.partitioner.data_parallel_size != 0:
+            raise ValueError(
+                "microbatch_size must be divisible by the data-parallel shard count "
+                f"({self.partitioner.data_parallel_size})"
+            )
         self.local_batch_size = local_batch_size
         self.microbatch_size = cfg.data.microbatch_size
-        self.partitioner = Partitioner(cfg.partition)
-        self.model = OLMoJax(cfg.model, rngs=nnx.Rngs(cfg.seed))
+        self.model = OLMoJax(cfg.model, rngs=nnx.Rngs(cfg.seed), remat_mode=cfg.remat)
         self.optimizer, self.schedule = build_optimizer(self.model, cfg)
         self.graphdef, nnx_state = nnx.split((self.model, self.optimizer))
         self.loop_state = TrainLoopState.create(nnx_state=nnx_state, seed=cfg.seed)
@@ -117,7 +122,8 @@ class Trainer:
 
     def _synthetic_eval_batches(self) -> Iterator[tuple[int, dict[str, np.ndarray], np.ndarray]]:
         rng = np.random.default_rng(self.cfg.seed + 10_000 + self.process_index)
-        for step in range(self.cfg.eval.max_batches):
+        max_batches = self.cfg.eval.max_batches if self.cfg.eval.max_batches >= 0 else 1
+        for step in range(max_batches):
             input_ids = rng.integers(
                 low=0,
                 high=self.cfg.model.vocab_size,
@@ -160,6 +166,7 @@ class Trainer:
     def _build_train_step(self):
         ignore_index = self.cfg.data.ignore_index
         z_loss_multiplier = self.cfg.z_loss_multiplier
+        moe_aux_loss_coeff = self.cfg.model.moe_aux_loss_coeff
         schedule = self.schedule
         num_microbatches = self.local_batch_size // self.microbatch_size
 
@@ -191,6 +198,8 @@ class Trainer:
                     micro_batch["labels"],
                     ignore_index=ignore_index,
                     z_loss_multiplier=z_loss_multiplier,
+                    moe_aux_loss=output.get("moe_aux_loss"),
+                    moe_aux_loss_coeff=moe_aux_loss_coeff,
                 )
 
             grad_fn = jax.value_and_grad(pure_loss_fn, has_aux=True)
@@ -199,7 +208,7 @@ class Trainer:
             dropout_keys = jax.random.split(dropout_key, num_microbatches)
 
             def accum_step(carry, xs):
-                acc_grads, acc_loss, acc_ce, acc_z, acc_tokens = carry
+                acc_grads, acc_loss, acc_ce, acc_z, acc_moe, acc_tokens = carry
                 micro_batch, micro_key = xs
 
                 (loss_i, aux_i), grads_i = grad_fn(model_state, micro_batch, micro_key)
@@ -209,6 +218,7 @@ class Trainer:
                     acc_loss + loss_i,
                     acc_ce + aux_i["ce_loss"],
                     acc_z + aux_i["z_loss"],
+                    acc_moe + aux_i["moe_aux_loss"],
                     acc_tokens + aux_i["tokens"],
                 ), None
 
@@ -219,10 +229,11 @@ class Trainer:
                 jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.float32),
+                jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.int32),
             )
 
-            (acc_grads, total_loss, total_ce, total_z, total_tokens), _ = jax.lax.scan(
+            (acc_grads, total_loss, total_ce, total_z, total_moe, total_tokens), _ = jax.lax.scan(
                 accum_step,
                 init_carry,
                 (micro_batches, dropout_keys),
@@ -233,6 +244,7 @@ class Trainer:
             avg_loss = total_loss / num_microbatches
             avg_ce = total_ce / num_microbatches
             avg_z = total_z / num_microbatches
+            avg_moe = total_moe / num_microbatches
 
             optimizer.update(model, avg_grads)
             next_nnx_state = nnx.state((model, optimizer))
@@ -243,12 +255,12 @@ class Trainer:
                 tokens_seen=loop_state.tokens_seen + total_tokens,
                 examples_seen=loop_state.examples_seen + batch_size,
             )
-            grad_tree = nnx.to_pure_dict(avg_grads)
             metrics = {
                 "loss": avg_loss,
                 "ce_loss": avg_ce,
                 "z_loss": avg_z,
-                "grad_norm": global_norm_from_pure_tree(grad_tree),
+                "moe_aux_loss": avg_moe,
+                "grad_norm": global_norm_from_pure_tree(avg_grads),
                 "lr": current_learning_rate(schedule, loop_state.step),
                 "tokens_seen": next_loop_state.tokens_seen,
             }
@@ -259,6 +271,7 @@ class Trainer:
     def _build_eval_step(self):
         ignore_index = self.cfg.data.ignore_index
         z_loss_multiplier = self.cfg.z_loss_multiplier
+        moe_aux_loss_coeff = self.cfg.model.moe_aux_loss_coeff
         num_microbatches = self.local_batch_size // self.microbatch_size
 
         @jax.jit
@@ -272,7 +285,7 @@ class Trainer:
             micro_batches = jax.tree.map(_reshape, batch)
 
             def eval_micro(carry, micro_batch):
-                acc_loss, acc_ce, acc_z, acc_tokens = carry
+                acc_loss, acc_ce, acc_z, acc_moe, acc_tokens = carry
                 output = model(
                     micro_batch["input_ids"],
                     document_ids=micro_batch.get("document_ids"),
@@ -283,11 +296,14 @@ class Trainer:
                     micro_batch["labels"],
                     ignore_index=ignore_index,
                     z_loss_multiplier=z_loss_multiplier,
+                    moe_aux_loss=output.get("moe_aux_loss"),
+                    moe_aux_loss_coeff=moe_aux_loss_coeff,
                 )
                 return (
                     acc_loss + loss,
                     acc_ce + aux["ce_loss"],
                     acc_z + aux["z_loss"],
+                    acc_moe + aux["moe_aux_loss"],
                     acc_tokens + aux["tokens"],
                 ), None
 
@@ -295,10 +311,11 @@ class Trainer:
                 jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.float32),
+                jnp.zeros((), dtype=jnp.float32),
                 jnp.zeros((), dtype=jnp.int32),
             )
 
-            (total_loss, total_ce, total_z, total_tokens), _ = jax.lax.scan(
+            (total_loss, total_ce, total_z, total_moe, total_tokens), _ = jax.lax.scan(
                 eval_micro,
                 init_carry,
                 micro_batches,
@@ -307,6 +324,7 @@ class Trainer:
                 "loss": total_loss / num_microbatches,
                 "ce_loss": total_ce / num_microbatches,
                 "z_loss": total_z / num_microbatches,
+                "moe_aux_loss": total_moe / num_microbatches,
                 "tokens": total_tokens,
             }
 
@@ -341,7 +359,10 @@ class Trainer:
                 self._write_indices(step, indices)
                 batch = self.partitioner.globalize_batch(batch_np)
                 self.loop_state, metrics = self._compiled_train_step(self.graphdef, self.loop_state, batch)
-                metrics_host = {key: float(jax.device_get(value)) for key, value in metrics.items()}
+                metrics_host = {
+                    key: float(value)
+                    for key, value in jax.device_get(metrics).items()
+                }
                 if self.process_index == 0:
                     self._log_wandb({f"train/{key}": value for key, value in metrics_host.items()}, step=step)
                 if step % self.cfg.log_every == 0 and self.process_index == 0:
@@ -366,11 +387,15 @@ class Trainer:
             "loss": 0.0,
             "ce_loss": 0.0,
             "z_loss": 0.0,
+            "moe_aux_loss": 0.0,
         }
         for _, batch_np, _ in iterator:
             batch = self.partitioner.globalize_batch(batch_np)
             metrics = self._compiled_eval_step(self.graphdef, self.loop_state.nnx_state, batch)
-            metrics_host = {key: float(jax.device_get(value)) for key, value in metrics.items()}
+            metrics_host = {
+                key: float(value)
+                for key, value in jax.device_get(metrics).items()
+            }
             batch_tokens = metrics_host["tokens"]
             total_tokens += batch_tokens
             for key in weighted_sums:
@@ -396,6 +421,7 @@ class Trainer:
                         f"eval_loss={eval_metrics['loss']:.4f}",
                         f"eval_ce_loss={eval_metrics['ce_loss']:.4f}",
                         f"eval_z_loss={eval_metrics['z_loss']:.4f}",
+                        f"eval_moe_aux_loss={eval_metrics['moe_aux_loss']:.4f}",
                         f"eval_ppl={eval_metrics['perplexity']:.4f}",
                         f"eval_tokens={int(total_tokens)}",
                     ]

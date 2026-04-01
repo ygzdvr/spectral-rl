@@ -125,6 +125,9 @@ class ModelConfig(BaseConfig):
     mamba_ngroups: int = 1
     mamba_chunk_size: int = 256
     mamba_version: int = 1
+    moe_num_experts: int = 1
+    moe_top_k: int = 2
+    moe_aux_loss_coeff: float = 0.01
     compute_dtype: str = "bf16"
 
 

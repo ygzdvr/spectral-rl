@@ -29,6 +29,7 @@ class Partitioner:
             mesh_shape = (available, 1)
         devices = mesh_utils.create_device_mesh(mesh_shape)
         self.mesh = Mesh(devices, cfg.axis_names)
+        self.data_parallel_size = int(self.mesh.shape["data"])
         self.batch_sharding = NamedSharding(self.mesh, PartitionSpec("data"))
         self.replicated = NamedSharding(self.mesh, PartitionSpec())
 
@@ -40,4 +41,3 @@ class Partitioner:
                 else jax.device_put(value, self.replicated)
                 for key, value in batch.items()
             }
-

@@ -10,6 +10,7 @@ from stj.config import BlockType, ModelConfig
 from .attention import MultiHeadAttention
 from .common import FeedForward, RMSNorm, dropout
 from .mamba import Mamba2Mixer, MambaMixer
+from .moe import make_ff_or_moe
 from .stu import STUMixer
 
 
@@ -21,23 +22,18 @@ def _make_mamba_mixer(config: ModelConfig, *, rngs: nnx.Rngs) -> nnx.Module:
 
 class ResidualBlock(nnx.Module):
     def __init__(self, config: ModelConfig, *, mixer: nnx.Module, rngs: nnx.Rngs):
-        hidden = int(config.d_model * config.mlp_ratio)
         self.config = config
         self.mixer = mixer
         self.norm1 = RMSNorm(config.d_model, eps=config.rms_norm_eps)
         self.norm2 = RMSNorm(config.d_model, eps=config.rms_norm_eps)
-        self.ff = FeedForward(
-            config.d_model,
-            hidden,
-            activation=config.activation,
-            use_bias=config.use_bias,
-            rngs=rngs,
-        )
+        self.ff = make_ff_or_moe(config, rngs=rngs)
 
     def __call__(
         self,
         x: jax.Array,
         *,
+        rope_cache: Optional[tuple[jax.Array, jax.Array]] = None,
+        attention_bias_base: Optional[jax.Array] = None,
         attention_mask: Optional[jax.Array] = None,
         attention_bias: Optional[jax.Array] = None,
         document_ids: Optional[jax.Array] = None,
@@ -49,6 +45,8 @@ class ResidualBlock(nnx.Module):
         if isinstance(self.mixer, MultiHeadAttention):
             h = self.mixer(
                 h,
+                rope_cache=rope_cache,
+                attention_bias_base=attention_bias_base,
                 attention_mask=attention_mask,
                 attention_bias=attention_bias,
                 document_ids=document_ids,
@@ -87,13 +85,15 @@ class STUSandwichBlock(nnx.Module):
         self,
         x: jax.Array,
         *,
+        rope_cache=None,
+        attention_bias_base=None,
         attention_mask=None,
         attention_bias=None,
         document_ids=None,
         deterministic: bool = True,
         dropout_key: Optional[jax.Array] = None,
     ) -> jax.Array:
-        del attention_mask, attention_bias, document_ids
+        del rope_cache, attention_bias_base, attention_mask, attention_bias, document_ids
         k1, k2, k3 = (jax.random.split(dropout_key, 3) if dropout_key is not None else (None, None, None))
         x = x + dropout(self.ff_in(self.norm1(x)), self.config.residual_dropout, deterministic, k1)
         x = x + dropout(self.stu(self.norm2(x)), self.config.residual_dropout, deterministic, k2)
@@ -102,7 +102,6 @@ class STUSandwichBlock(nnx.Module):
 
 class MixedBlock(nnx.Module):
     def __init__(self, config: ModelConfig, *, include_attn: bool, include_stu: bool, include_mamba: bool, rngs):
-        hidden = int(config.d_model * config.mlp_ratio)
         self.config = config
         self.include_attn = include_attn
         self.include_stu = include_stu
@@ -112,18 +111,14 @@ class MixedBlock(nnx.Module):
         self.attn = MultiHeadAttention(config, rngs=rngs) if include_attn else None
         self.stu = STUMixer(config, rngs=rngs) if include_stu else None
         self.mamba = _make_mamba_mixer(config, rngs=rngs) if include_mamba else None
-        self.ff = FeedForward(
-            config.d_model,
-            hidden,
-            activation=config.activation,
-            use_bias=config.use_bias,
-            rngs=rngs,
-        )
+        self.ff = make_ff_or_moe(config, rngs=rngs)
 
     def __call__(
         self,
         x: jax.Array,
         *,
+        rope_cache=None,
+        attention_bias_base=None,
         attention_mask=None,
         attention_bias=None,
         document_ids=None,
@@ -136,7 +131,14 @@ class MixedBlock(nnx.Module):
         weights = []
         if self.attn is not None:
             branches.append(
-                self.attn(h, attention_mask=attention_mask, attention_bias=attention_bias, document_ids=document_ids)
+                self.attn(
+                    h,
+                    rope_cache=rope_cache,
+                    attention_bias_base=attention_bias_base,
+                    attention_mask=attention_mask,
+                    attention_bias=attention_bias,
+                    document_ids=document_ids,
+                )
             )
             weights.append(self.config.attn_ratio)
         if self.stu is not None:
@@ -171,4 +173,3 @@ class BlockFactory:
         if config.block_type == BlockType.attn_stu_mamba:
             return MixedBlock(config, include_attn=True, include_stu=True, include_mamba=True, rngs=rngs)
         raise ValueError(f"Unsupported block type {config.block_type!r}")
-
