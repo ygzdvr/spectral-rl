@@ -1,12 +1,12 @@
-run_name: 150m-attn
+run_name: 150m-multihead-mamba-4a4s4m
 seed: 6198
 compute_dtype: bf16
 param_dtype: fp32
 optimizer_dtype: fp32
 remat: none
 max_steps: 14300
-log_every: 10
-z_loss_multiplier: 0.0
+log_every: 1
+z_loss_multiplier: 1.0e-05
 
 model:
   vocab_size: 50304
@@ -16,16 +16,21 @@ model:
   max_sequence_length: 2048
   mlp_ratio: 8.0
   activation: swiglu
-  block_type: attn
+  block_type: attn_stu_mamba
+  attn_ratio: 4.0
+  stu_ratio: 4.0
+  mamba_ratio: 4.0
   rope: true
   alibi: false
-  sliding_window: null
   attention_dropout: 0.0
   residual_dropout: 0.0
   embedding_dropout: 0.0
   tie_embeddings: false
   rms_norm_eps: 1.0e-06
   use_bias: false
+  stu_num_eigh: 20
+  stu_use_hankel_L: false
+  stu_use_approx: true
 
 optimizer:
   optimizer_type: adamw
@@ -59,14 +64,16 @@ data:
   save_data_indices: true
 
 checkpoint:
-  save_dir: /scratch/gpfs/EHAZAN/tharuntk/checkpoints/mixed-head-ablations/150m-attn
+  save_dir: /scratch/gpfs/EHAZAN/kg4280/OLMo-data/checkpoints/mixed-head-ablations/150m-multihead-mamba-4a4s4m
   save_every: 2000
   keep_last: 3
-
-partition:
-  mesh_shape: [1, 1]
-  axis_names: [data, model]
 
 eval:
   eval_every: 2000
   max_batches: -1
+
+wandb:
+  enabled: true
+  project: mixed-head-ablations
+  entity: kg4280-princeton-university
+  tags: [mixed-head-150m]

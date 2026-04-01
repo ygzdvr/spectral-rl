@@ -1,34 +1,35 @@
-run_name: 150m-alternating-attn-mamba
+run_name: 150m-stu-mamba-6s6m
 seed: 6198
 compute_dtype: bf16
 param_dtype: fp32
 optimizer_dtype: fp32
-remat: full
+remat: none
 max_steps: 14300
-log_every: 10
-z_loss_multiplier: 0.0
+log_every: 1
+z_loss_multiplier: 1.0e-05
 
 model:
   vocab_size: 50304
   d_model: 768
-  n_layers: 5
+  n_layers: 4
   n_heads: 12
   max_sequence_length: 2048
   mlp_ratio: 8.0
   activation: swiglu
-  block_type: attn
-  layer_block_types: [attn, mamba, attn, mamba, attn]
+  block_type: stu_mamba
+  stu_ratio: 6.0
+  mamba_ratio: 6.0
   rope: true
   alibi: false
-  sliding_window: null
   attention_dropout: 0.0
   residual_dropout: 0.0
   embedding_dropout: 0.0
   tie_embeddings: false
   rms_norm_eps: 1.0e-06
   use_bias: false
-  mamba_d_state: 128
-  mamba_expand: 2
+  stu_num_eigh: 20
+  stu_use_hankel_L: false
+  stu_use_approx: true
 
 optimizer:
   optimizer_type: adamw
@@ -54,22 +55,24 @@ data:
   eval_paths:
     - /scratch/gpfs/EHAZAN/tharuntk/OLMo-data/eval-data/perplexity/v3_small_gptneox20b/dolma_wiki/val/part-0-00000.npy
     - /scratch/gpfs/EHAZAN/tharuntk/OLMo-data/eval-data/perplexity/v3_small_gptneox20b/wikitext_103/val/part-0-00000.npy
-  global_batch_size: 128
-  microbatch_size: 16
+  global_batch_size: 1024
+  microbatch_size: 4
   shuffle: true
   seed: 6198
   memmap_dtype: uint16
   save_data_indices: true
 
 checkpoint:
-  save_dir: /scratch/gpfs/EHAZAN/tharuntk/checkpoints/mixed-head-ablations/150m-alternating-attn-mamba
+  save_dir: /scratch/gpfs/EHAZAN/kg4280/OLMo-data/checkpoints/mixed-head-ablations/150m-stu-mamba-6s6m
   save_every: 2000
   keep_last: 3
-
-partition:
-  mesh_shape: [1, 1]
-  axis_names: [data, model]
 
 eval:
   eval_every: 2000
   max_batches: -1
+
+wandb:
+  enabled: true
+  project: mixed-head-ablations
+  entity: kg4280-princeton-university
+  tags: [mixed-head-150m]
