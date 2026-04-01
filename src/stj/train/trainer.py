@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import math
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -8,6 +9,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from flax import nnx
+from jax.experimental import multihost_utils
 from rich.console import Console
 
 from stj.checkpoint import OrbaxManager
@@ -120,7 +122,8 @@ class Trainer:
 
     def _synthetic_eval_batches(self) -> Iterator[tuple[int, dict[str, np.ndarray], np.ndarray]]:
         rng = np.random.default_rng(self.cfg.seed + 10_000 + self.process_index)
-        for step in range(self.cfg.eval.max_batches):
+        max_batches = self.cfg.eval.max_batches if self.cfg.eval.max_batches >= 0 else 1
+        for step in range(max_batches):
             input_ids = rng.integers(
                 low=0,
                 high=self.cfg.model.vocab_size,
@@ -152,7 +155,12 @@ class Trainer:
             start_step=int(self.loop_state.step) if train else 0,
             index_path=index_path,
         )
-        max_steps = self.cfg.max_steps - int(self.loop_state.step) if train else self.cfg.eval.max_batches
+        if train:
+            max_steps = self.cfg.max_steps - int(self.loop_state.step)
+        elif self.cfg.eval.max_batches < 0:
+            max_steps = max(1, math.ceil(len(dataset) / self.cfg.data.global_batch_size))
+        else:
+            max_steps = self.cfg.eval.max_batches
         return iterator.iter_batches(max_steps=max_steps)
 
     def _build_train_step(self):
@@ -330,6 +338,17 @@ class Trainer:
             serialized = ",".join(str(int(i)) for i in indices.tolist())
             f.write(f"{step}\t{serialized}\n")
 
+    def _sum_across_processes(self, metrics: dict[str, float]) -> dict[str, float]:
+        if self.process_count == 1:
+            return metrics
+        gathered = multihost_utils.process_allgather(
+            {key: np.asarray(value, dtype=np.float64) for key, value in metrics.items()}
+        )
+        return {
+            key: float(np.asarray(values, dtype=np.float64).sum())
+            for key, values in gathered.items()
+        }
+
     def train(self, max_steps: int | None = None) -> None:
         target_steps = max_steps or self.cfg.max_steps
         iterator = self._data_iterator(train=True)
@@ -363,18 +382,52 @@ class Trainer:
 
     def evaluate(self) -> dict[str, float]:
         iterator = self._data_iterator(train=False)
-        total_loss = jnp.zeros((), dtype=jnp.float32)
-        total_batches = 0
+        total_tokens = 0.0
+        weighted_sums = {
+            "loss": 0.0,
+            "ce_loss": 0.0,
+            "z_loss": 0.0,
+            "moe_aux_loss": 0.0,
+        }
         for _, batch_np, _ in iterator:
             batch = self.partitioner.globalize_batch(batch_np)
             metrics = self._compiled_eval_step(self.graphdef, self.loop_state.nnx_state, batch)
-            total_loss = total_loss + metrics["loss"]
-            total_batches += 1
-        mean_loss = float(jax.device_get(total_loss / total_batches)) if total_batches else float("nan")
+            metrics_host = {
+                key: float(value)
+                for key, value in jax.device_get(metrics).items()
+            }
+            batch_tokens = metrics_host["tokens"]
+            total_tokens += batch_tokens
+            for key in weighted_sums:
+                weighted_sums[key] += metrics_host[key] * batch_tokens
+        global_totals = self._sum_across_processes(
+            {
+                "tokens": total_tokens,
+                **weighted_sums,
+            }
+        )
+        total_tokens = global_totals["tokens"]
+        eval_metrics = {
+            key: (global_totals[key] / total_tokens if total_tokens > 0 else float("nan"))
+            for key in weighted_sums
+        }
+        eval_metrics["tokens"] = total_tokens
+        eval_metrics["perplexity"] = float(np.exp(eval_metrics["ce_loss"])) if total_tokens > 0 else float("nan")
         if self.process_index == 0:
-            self._log_wandb({"eval/loss": mean_loss}, step=int(self.loop_state.step))
-            console.log(f"eval_loss={mean_loss:.4f}")
-        return {"loss": mean_loss}
+            self._log_wandb({f"eval/{key}": value for key, value in eval_metrics.items()}, step=int(self.loop_state.step))
+            console.log(
+                " ".join(
+                    [
+                        f"eval_loss={eval_metrics['loss']:.4f}",
+                        f"eval_ce_loss={eval_metrics['ce_loss']:.4f}",
+                        f"eval_z_loss={eval_metrics['z_loss']:.4f}",
+                        f"eval_moe_aux_loss={eval_metrics['moe_aux_loss']:.4f}",
+                        f"eval_ppl={eval_metrics['perplexity']:.4f}",
+                        f"eval_tokens={int(total_tokens)}",
+                    ]
+                )
+            )
+        return eval_metrics
 
     def save_checkpoint(self):
         self.checkpoints.save(
