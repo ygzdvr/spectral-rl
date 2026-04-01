@@ -4,18 +4,20 @@ import pytest
 from flax import nnx
 
 from stj.config import BlockType, ModelConfig
-from stj.models import Mamba2Mixer, MoELayer, OLMoJax
+from stj.models import Mamba2Mixer, MambaMixer, MoELayer, MultiHeadAttention, OLMoJax, STUMixer
+from stj.models.blocks import ResidualBlock
 from stj.train.optim import _build_mask
 
 
-def _run_forward(block_type: BlockType):
+def _run_forward(block_type: BlockType, layer_block_types: list[BlockType] | None = None):
     cfg = ModelConfig(
         vocab_size=64,
         d_model=32,
-        n_layers=2,
+        n_layers=2 if layer_block_types is None else len(layer_block_types),
         n_heads=4,
         max_sequence_length=8,
         block_type=block_type,
+        layer_block_types=layer_block_types or [],
         stu_num_eigh=4,
         mamba_expand=2,
     )
@@ -31,6 +33,38 @@ def test_forward_attn():
 
 def test_forward_stu_mamba_mix():
     _run_forward(BlockType.attn_stu_mamba)
+
+
+def test_forward_alternating_full_layer_blocks():
+    _run_forward(BlockType.attn, [BlockType.attn, BlockType.stu, BlockType.attn, BlockType.mamba])
+
+
+def test_layer_block_types_build_expected_mixers():
+    cfg = ModelConfig(
+        d_model=32,
+        n_layers=3,
+        n_heads=4,
+        max_sequence_length=8,
+        block_type=BlockType.attn,
+        layer_block_types=[BlockType.attn, BlockType.stu, BlockType.mamba],
+        stu_num_eigh=4,
+        mamba_expand=2,
+    )
+    model = OLMoJax(cfg, rngs=nnx.Rngs(0))
+
+    assert isinstance(model.blocks[0], ResidualBlock)
+    assert isinstance(model.blocks[0].mixer, MultiHeadAttention)
+    assert isinstance(model.blocks[1], ResidualBlock)
+    assert isinstance(model.blocks[1].mixer, STUMixer)
+    assert isinstance(model.blocks[2], ResidualBlock)
+    assert isinstance(model.blocks[2].mixer, MambaMixer)
+
+
+def test_layer_block_types_must_match_n_layers():
+    cfg = ModelConfig(n_layers=3, layer_block_types=[BlockType.attn, BlockType.stu])
+
+    with pytest.raises(ValueError, match="expected 3, got 2"):
+        cfg.resolved_block_types()
 
 
 def test_forward_attn_with_remat():

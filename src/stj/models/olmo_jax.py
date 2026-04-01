@@ -26,7 +26,9 @@ class OLMoJax(nnx.Module):
         self.remat_mode = remat_mode
         self.wte = TokenEmbedding(config.vocab_size, config.d_model, rngs=rngs)
         self.ln_f = RMSNorm(config.d_model, eps=config.rms_norm_eps)
-        self.blocks = nnx.List([BlockFactory.build(config, rngs=rngs) for _ in range(config.n_layers)])
+        self.blocks = nnx.List(
+            [BlockFactory.build(config, rngs=rngs, block_type=block_type) for block_type in config.resolved_block_types()]
+        )
         self.wpe = None if (config.rope or config.alibi) else LearnedPositionEmbedding(
             config.max_sequence_length, config.d_model, rngs=rngs
         )

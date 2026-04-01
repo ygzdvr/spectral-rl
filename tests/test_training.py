@@ -2,7 +2,9 @@ from pathlib import Path
 import sys
 import types
 
+import jax
 import numpy as np
+import pytest
 
 from stj.config import TrainConfig
 from stj.train import Trainer
@@ -128,3 +130,63 @@ def test_sum_across_processes_aggregates_all_hosts(monkeypatch):
     reduced = trainer._sum_across_processes({"tokens": 5.0, "loss": 12.5})
 
     assert reduced == {"tokens": 12.0, "loss": 33.0}
+
+
+@pytest.mark.parametrize(
+    ("name", "layer_block_types"),
+    [
+        ("attn-mamba", ["attn", "mamba", "attn", "mamba"]),
+        ("attn-stu", ["attn", "stu", "attn", "stu"]),
+        ("mamba-stu", ["mamba", "stu", "mamba", "stu"]),
+    ],
+)
+def test_alternating_layer_types_train_eval_resume(tmp_path: Path, name: str, layer_block_types: list[str]):
+    run_dir = tmp_path / name
+    cfg = TrainConfig.new(
+        run_name=name,
+        max_steps=1,
+        log_every=1,
+        model={
+            "vocab_size": 64,
+            "d_model": 32,
+            "n_layers": len(layer_block_types),
+            "n_heads": 4,
+            "max_sequence_length": 8,
+            "block_type": layer_block_types[0],
+            "layer_block_types": layer_block_types,
+            "stu_num_eigh": 4,
+            "mamba_expand": 2,
+        },
+        data={
+            "global_batch_size": 4,
+            "microbatch_size": 2,
+        },
+        checkpoint={
+            "save_dir": str(run_dir),
+            "save_every": 1,
+            "keep_last": 2,
+        },
+        eval={
+            "eval_every": 10,
+            "max_batches": 1,
+        },
+    )
+
+    trainer = Trainer(cfg)
+    trainer.train(max_steps=1)
+    latest = trainer.checkpoints.latest_checkpoint()
+    assert latest is not None
+
+    metrics = trainer.evaluate()
+    assert metrics["tokens"] > 0
+    assert np.isfinite(metrics["loss"])
+    assert np.isfinite(metrics["perplexity"])
+
+    resumed_cfg = TrainConfig.load(run_dir / "config.yaml")
+    resumed_cfg.checkpoint.resume_from = str(latest)
+    resumed = Trainer(resumed_cfg)
+    resumed_metrics = resumed.evaluate()
+
+    assert int(jax.device_get(resumed.loop_state.step)) == 1
+    assert resumed_metrics["tokens"] > 0
+    assert np.isfinite(resumed_metrics["loss"])
