@@ -17,6 +17,7 @@ from .common import (
     build_rope_cache,
     dropout,
 )
+from .moe import MoEAuxLoss
 
 
 class OLMoJax(nnx.Module):
@@ -105,4 +106,9 @@ class OLMoJax(nnx.Module):
         output = {"logits": logits}
         if return_hidden_states:
             output["hidden_states"] = hidden_states
+        # Collect MoE auxiliary losses from all layers
+        if self.config.moe_num_experts > 1:
+            moe_aux_state = nnx.state(self, MoEAuxLoss)
+            aux_leaves = jax.tree.leaves(moe_aux_state)
+            output["moe_aux_loss"] = sum(aux_leaves) if aux_leaves else jnp.zeros(())
         return output
