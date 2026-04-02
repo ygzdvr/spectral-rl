@@ -220,6 +220,68 @@ class WandbConfig(BaseConfig):
     tags: list[str] = field(default_factory=list)
 
 
+class PoolingType(StrEnum):
+    cls = "cls"
+    mean = "mean"
+
+
+@dataclass
+class VideoDataConfig(BaseConfig):
+    dataset: str = "kinetics400"
+    num_classes: int = 400
+    num_frames: int = 16
+    temporal_stride: int = 4
+    image_size: int = 224
+    patch_size: int = 16
+    train_frames_path: str = ""
+    train_label_path: str = ""
+    val_frames_path: str = ""
+    val_label_path: str = ""
+    global_batch_size: int = 256
+    microbatch_size: int = 32
+    shuffle: bool = True
+    seed: int = 0
+    cache_size: int = 256
+
+
+@dataclass
+class VideoEvalConfig(BaseConfig):
+    eval_every: int = 5
+
+
+@dataclass
+class VideoTrainConfig(BaseConfig):
+    run_name: str = "video-ablation"
+    seed: int = 0
+    compute_dtype: str = "bf16"
+    param_dtype: str = "fp32"
+    optimizer_dtype: str = "fp32"
+    remat: str = "full"
+    max_epochs: int = 30
+    log_every: int = 50
+    pooling_type: PoolingType = PoolingType.mean
+    label_smoothing: float = 0.1
+    z_loss_multiplier: float = 0.0
+    model: ModelConfig = field(default_factory=ModelConfig)
+    optimizer: OptimizerConfig = field(default_factory=OptimizerConfig)
+    scheduler: SchedulerConfig = field(default_factory=SchedulerConfig)
+    data: VideoDataConfig = field(default_factory=VideoDataConfig)
+    checkpoint: CheckpointConfig = field(default_factory=CheckpointConfig)
+    partition: PartitionConfig = field(default_factory=PartitionConfig)
+    eval: VideoEvalConfig = field(default_factory=VideoEvalConfig)
+    wandb: WandbConfig = field(default_factory=WandbConfig)
+
+    @property
+    def local_batch_size(self) -> int:
+        return self.data.microbatch_size
+
+    @property
+    def gradient_accumulation_steps(self) -> int:
+        if self.data.global_batch_size % self.data.microbatch_size != 0:
+            raise ValueError("global_batch_size must be divisible by microbatch_size")
+        return self.data.global_batch_size // self.data.microbatch_size
+
+
 @dataclass
 class TrainConfig(BaseConfig):
     run_name: str = "spectral-transformer-jax"

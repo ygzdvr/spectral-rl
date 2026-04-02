@@ -1,0 +1,77 @@
+run_name: video-tiny-test
+seed: 42
+compute_dtype: bf16
+param_dtype: fp32
+optimizer_dtype: fp32
+remat: none
+max_epochs: 2
+log_every: 1
+pooling_type: mean
+label_smoothing: 0.0
+z_loss_multiplier: 0.0
+
+model:
+  d_model: 32
+  n_layers: 2
+  n_heads: 2
+  max_sequence_length: 17
+  mlp_ratio: 4.0
+  activation: swiglu
+  block_type: attn
+  rope: false
+  alibi: false
+  attention_dropout: 0.0
+  residual_dropout: 0.0
+  embedding_dropout: 0.0
+  tie_embeddings: false
+  rms_norm_eps: 1.0e-06
+  use_bias: false
+  stu_num_eigh: 8
+  mamba_d_state: 16
+  mamba_expand: 2
+  mamba_d_conv: 4
+  mamba_headdim: 16
+  mamba_chunk_size: 17
+  moe_num_experts: 1
+
+optimizer:
+  optimizer_type: adamw
+  learning_rate: 1.0e-03
+  weight_decay: 0.01
+  beta1: 0.9
+  beta2: 0.999
+  eps: 1.0e-08
+  max_grad_norm: 1.0
+
+scheduler:
+  scheduler_type: cosine
+  warmup_steps: 1
+  min_lr_ratio: 0.01
+
+data:
+  dataset: kinetics400
+  num_classes: 10
+  num_frames: 4
+  temporal_stride: 1
+  image_size: 16
+  patch_size: 4
+  train_frames_path: ""
+  train_label_path: ""
+  val_frames_path: ""
+  val_label_path: ""
+  global_batch_size: 8
+  microbatch_size: 4
+  shuffle: true
+  seed: 42
+  cache_size: 16
+
+checkpoint:
+  save_dir: ./runs/video-tiny-test
+  save_every: 1
+  keep_last: 1
+
+eval:
+  eval_every: 1
+
+wandb:
+  enabled: false
