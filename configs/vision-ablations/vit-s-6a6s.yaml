@@ -1,0 +1,75 @@
+run_name: vit-s-attn-stu
+seed: 6198
+compute_dtype: bf16
+param_dtype: fp32
+optimizer_dtype: fp32
+remat: none
+max_epochs: 300
+log_every: 50
+pooling_type: cls
+label_smoothing: 0.1
+z_loss_multiplier: 0.0
+
+model:
+  d_model: 384
+  n_layers: 12
+  n_heads: 6
+  max_sequence_length: 197
+  mlp_ratio: 4.0
+  activation: swiglu
+  block_type: attn_stu
+  attn_ratio: 1.0
+  stu_ratio: 1.0
+  rope: false
+  alibi: false
+  attention_dropout: 0.0
+  residual_dropout: 0.1
+  embedding_dropout: 0.1
+  tie_embeddings: false
+  rms_norm_eps: 1.0e-06
+  use_bias: false
+  stu_num_eigh: 48
+  mamba_chunk_size: 197
+  moe_num_experts: 1
+
+optimizer:
+  optimizer_type: adamw
+  learning_rate: 1.0e-03
+  weight_decay: 0.3
+  beta1: 0.9
+  beta2: 0.999
+  eps: 1.0e-08
+  max_grad_norm: 1.0
+
+scheduler:
+  scheduler_type: cosine
+  warmup_steps: 10000
+  min_lr_ratio: 0.01
+
+data:
+  dataset: imagenet1k
+  image_size: 224
+  patch_size: 16
+  num_classes: 1000
+  train_image_path: /scratch/gpfs/EHAZAN/tharuntk/imagenet/processed/train_images.npy
+  train_label_path: /scratch/gpfs/EHAZAN/tharuntk/imagenet/processed/train_labels.npy
+  val_image_path: /scratch/gpfs/EHAZAN/tharuntk/imagenet/processed/val_images.npy
+  val_label_path: /scratch/gpfs/EHAZAN/tharuntk/imagenet/processed/val_labels.npy
+  global_batch_size: 1024
+  microbatch_size: 128
+  shuffle: true
+  seed: 6198
+  cache_size: 256
+
+checkpoint:
+  save_dir: /scratch/gpfs/EHAZAN/tharuntk/checkpoints/vision-ablations/vit-s-attn-stu
+  save_every: 25
+  keep_last: 3
+
+eval:
+  eval_every: 5
+
+wandb:
+  enabled: true
+  project: vision-encoder-ablations
+  tags: [vit-s, imagenet, attn-stu]
