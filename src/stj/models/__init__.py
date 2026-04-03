@@ -4,7 +4,8 @@ from .mamba import Mamba2Mixer, MambaMixer
 from .moe import MoELayer
 from .olmo_jax import OLMoJax
 from .stu import STUMixer
-from .video import PatchEmbedding, VideoTransformer
+from .video import PatchEmbedding as VideoPatchEmbedding, VideoTransformer
+from .vision import PatchEmbedding, VisionTransformer
 
 __all__ = [
     "BlockFactory",
@@ -15,5 +16,7 @@ __all__ = [
     "OLMoJax",
     "PatchEmbedding",
     "STUMixer",
+    "VideoPatchEmbedding",
     "VideoTransformer",
+    "VisionTransformer",
 ]

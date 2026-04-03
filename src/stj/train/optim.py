@@ -46,6 +46,11 @@ def _build_mask(tree: Any, path: tuple[str, ...], cfg) -> Any:
             return False
         if not cfg.decay_embeddings and "embedding" in path_text:
             return False
+        # ViT-5: no weight decay on register tokens, CLS token, LayerScale gamma
+        if "register_tokens" in path_text or "cls_token" in path_text:
+            return False
+        if leaf_name == "gamma" and "layer_scale" in path_text:
+            return False
         return True
     if isinstance(tree, nnx.State):
         return nnx.map_state(lambda child_path, value: _build_mask(value, child_path, cfg), tree)
@@ -58,6 +63,10 @@ def _build_mask(tree: Any, path: tuple[str, ...], cfg) -> Any:
     if not cfg.decay_norm_and_bias and leaf_name in {"bias", "scale"}:
         return False
     if not cfg.decay_embeddings and "embedding" in path_text:
+        return False
+    if "register_tokens" in path_text or "cls_token" in path_text:
+        return False
+    if leaf_name == "gamma" and "layer_scale" in path_text:
         return False
     return True
 

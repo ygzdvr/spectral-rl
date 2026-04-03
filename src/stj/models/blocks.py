@@ -8,7 +8,7 @@ from flax import nnx
 from stj.config import BlockType, ModelConfig
 
 from .attention import MultiHeadAttention
-from .common import FeedForward, RMSNorm, dropout
+from .common import FeedForward, LayerScale, RMSNorm, drop_path, dropout
 from .mamba import Mamba2Mixer, MambaMixer
 from .moe import make_ff_or_moe
 from .stu import STUMixer
@@ -27,6 +27,9 @@ class ResidualBlock(nnx.Module):
         self.norm1 = RMSNorm(config.d_model, eps=config.rms_norm_eps)
         self.norm2 = RMSNorm(config.d_model, eps=config.rms_norm_eps)
         self.ff = make_ff_or_moe(config, rngs=rngs)
+        self.layer_scale_1 = LayerScale(config.d_model, config.layer_scale_init) if config.layer_scale else None
+        self.layer_scale_2 = LayerScale(config.d_model, config.layer_scale_init) if config.layer_scale else None
+        self.drop_path_rate = config.drop_path_rate
 
     def __call__(
         self,
@@ -53,9 +56,19 @@ class ResidualBlock(nnx.Module):
             )
         else:
             h = self.mixer(h)
-        x = x + dropout(h, self.config.residual_dropout, deterministic, k1)
+        if self.layer_scale_1 is not None:
+            h = self.layer_scale_1(h)
+        if self.drop_path_rate > 0.0:
+            x = x + drop_path(h, self.drop_path_rate, deterministic, k1)
+        else:
+            x = x + dropout(h, self.config.residual_dropout, deterministic, k1)
         h2 = self.ff(self.norm2(x))
-        return x + dropout(h2, self.config.residual_dropout, deterministic, k2)
+        if self.layer_scale_2 is not None:
+            h2 = self.layer_scale_2(h2)
+        if self.drop_path_rate > 0.0:
+            return x + drop_path(h2, self.drop_path_rate, deterministic, k2)
+        else:
+            return x + dropout(h2, self.config.residual_dropout, deterministic, k2)
 
 
 class STUSandwichBlock(nnx.Module):
@@ -80,6 +93,10 @@ class STUSandwichBlock(nnx.Module):
             use_bias=config.use_bias,
             rngs=rngs,
         )
+        self.layer_scale_1 = LayerScale(config.d_model, config.layer_scale_init) if config.layer_scale else None
+        self.layer_scale_2 = LayerScale(config.d_model, config.layer_scale_init) if config.layer_scale else None
+        self.layer_scale_3 = LayerScale(config.d_model, config.layer_scale_init) if config.layer_scale else None
+        self.drop_path_rate = config.drop_path_rate
 
     def __call__(
         self,
@@ -95,9 +112,24 @@ class STUSandwichBlock(nnx.Module):
     ) -> jax.Array:
         del rope_cache, attention_bias_base, attention_mask, attention_bias, document_ids
         k1, k2, k3 = (jax.random.split(dropout_key, 3) if dropout_key is not None else (None, None, None))
-        x = x + dropout(self.ff_in(self.norm1(x)), self.config.residual_dropout, deterministic, k1)
-        x = x + dropout(self.stu(self.norm2(x)), self.config.residual_dropout, deterministic, k2)
-        return x + dropout(self.ff_out(self.norm3(x)), self.config.residual_dropout, deterministic, k3)
+
+        def _residual(h, key):
+            if self.drop_path_rate > 0.0:
+                return drop_path(h, self.drop_path_rate, deterministic, key)
+            return dropout(h, self.config.residual_dropout, deterministic, key)
+
+        h1 = self.ff_in(self.norm1(x))
+        if self.layer_scale_1 is not None:
+            h1 = self.layer_scale_1(h1)
+        x = x + _residual(h1, k1)
+        h2 = self.stu(self.norm2(x))
+        if self.layer_scale_2 is not None:
+            h2 = self.layer_scale_2(h2)
+        x = x + _residual(h2, k2)
+        h3 = self.ff_out(self.norm3(x))
+        if self.layer_scale_3 is not None:
+            h3 = self.layer_scale_3(h3)
+        return x + _residual(h3, k3)
 
 
 class MixedBlock(nnx.Module):
@@ -112,6 +144,9 @@ class MixedBlock(nnx.Module):
         self.stu = STUMixer(config, rngs=rngs) if include_stu else None
         self.mamba = _make_mamba_mixer(config, rngs=rngs) if include_mamba else None
         self.ff = make_ff_or_moe(config, rngs=rngs)
+        self.layer_scale_1 = LayerScale(config.d_model, config.layer_scale_init) if config.layer_scale else None
+        self.layer_scale_2 = LayerScale(config.d_model, config.layer_scale_init) if config.layer_scale else None
+        self.drop_path_rate = config.drop_path_rate
 
     def __call__(
         self,
@@ -149,8 +184,19 @@ class MixedBlock(nnx.Module):
             weights.append(self.config.mamba_ratio)
         total_weight = sum(weights)
         mixed = sum(branch * (weight / total_weight) for branch, weight in zip(branches, weights))
-        x = x + dropout(mixed, self.config.residual_dropout, deterministic, k1)
-        return x + dropout(self.ff(self.norm2(x)), self.config.residual_dropout, deterministic, k2)
+        if self.layer_scale_1 is not None:
+            mixed = self.layer_scale_1(mixed)
+        if self.drop_path_rate > 0.0:
+            x = x + drop_path(mixed, self.drop_path_rate, deterministic, k1)
+        else:
+            x = x + dropout(mixed, self.config.residual_dropout, deterministic, k1)
+        h2 = self.ff(self.norm2(x))
+        if self.layer_scale_2 is not None:
+            h2 = self.layer_scale_2(h2)
+        if self.drop_path_rate > 0.0:
+            return x + drop_path(h2, self.drop_path_rate, deterministic, k2)
+        else:
+            return x + dropout(h2, self.config.residual_dropout, deterministic, k2)
 
 
 class BlockFactory:

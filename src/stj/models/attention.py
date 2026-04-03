@@ -9,7 +9,7 @@ from flax import nnx
 
 from stj.config import ModelConfig
 
-from .common import Dense, apply_rope, attention_bias_from_inputs
+from .common import Dense, RMSNorm, apply_rope, attention_bias_from_inputs
 
 
 class MultiHeadAttention(nnx.Module):
@@ -22,6 +22,10 @@ class MultiHeadAttention(nnx.Module):
         self.k_proj = Dense(config.d_model, config.d_model, use_bias=config.use_bias, rngs=rngs)
         self.v_proj = Dense(config.d_model, config.d_model, use_bias=config.use_bias, rngs=rngs)
         self.out_proj = Dense(config.d_model, config.d_model, use_bias=config.use_bias, rngs=rngs)
+        self.qk_norm = config.qk_norm
+        if config.qk_norm:
+            self.q_norm = RMSNorm(self.head_dim, eps=config.rms_norm_eps)
+            self.k_norm = RMSNorm(self.head_dim, eps=config.rms_norm_eps)
 
     def __call__(
         self,
@@ -37,6 +41,9 @@ class MultiHeadAttention(nnx.Module):
         q = self.q_proj(x).reshape(bsz, seq_len, self.config.n_heads, self.head_dim).transpose(0, 2, 1, 3)
         k = self.k_proj(x).reshape(bsz, seq_len, self.config.n_heads, self.head_dim).transpose(0, 2, 1, 3)
         v = self.v_proj(x).reshape(bsz, seq_len, self.config.n_heads, self.head_dim).transpose(0, 2, 1, 3)
+        if self.qk_norm:
+            q = self.q_norm(q)
+            k = self.k_norm(k)
         if self.config.rope:
             q, k = apply_rope(q, k, rope_cache=rope_cache)
         logits = jnp.einsum("bhqd,bhkd->bhqk", q, k) / math.sqrt(self.head_dim)

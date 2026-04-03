@@ -82,6 +82,7 @@ class BlockType(StrEnum):
 class OptimizerType(StrEnum):
     adamw = "adamw"
     lionw = "lionw"
+    lamb = "lamb"
 
 
 class SchedulerType(StrEnum):
@@ -130,6 +131,14 @@ class ModelConfig(BaseConfig):
     moe_top_k: int = 2
     moe_aux_loss_coeff: float = 0.01
     compute_dtype: str = "bf16"
+    qk_norm: bool = False
+    layer_scale: bool = False
+    layer_scale_init: float = 1e-4
+    drop_path_rate: float = 0.0
+    rope_2d: bool = False
+    rope_theta: float = 10000.0
+    num_register_tokens: int = 0
+    register_rope_theta: float = 100.0
 
     def resolved_block_types(self) -> list[BlockType]:
         if not self.layer_block_types:
@@ -140,6 +149,16 @@ class ModelConfig(BaseConfig):
                 f"expected {self.n_layers}, got {len(self.layer_block_types)}"
             )
         return list(self.layer_block_types)
+
+
+class PoolingType(StrEnum):
+    cls = "cls"
+    mean = "mean"
+
+
+class LossType(StrEnum):
+    ce = "ce"
+    bce = "bce"
 
 
 @dataclass
@@ -300,6 +319,70 @@ class TrainConfig(BaseConfig):
     checkpoint: CheckpointConfig = field(default_factory=CheckpointConfig)
     partition: PartitionConfig = field(default_factory=PartitionConfig)
     eval: EvalConfig = field(default_factory=EvalConfig)
+    wandb: WandbConfig = field(default_factory=WandbConfig)
+
+    @property
+    def local_batch_size(self) -> int:
+        return self.data.microbatch_size
+
+    @property
+    def gradient_accumulation_steps(self) -> int:
+        if self.data.global_batch_size % self.data.microbatch_size != 0:
+            raise ValueError("global_batch_size must be divisible by microbatch_size")
+        return self.data.global_batch_size // self.data.microbatch_size
+
+
+@dataclass
+class VisionDataConfig(BaseConfig):
+    dataset: str = "imagenet1k"
+    image_size: int = 224
+    patch_size: int = 16
+    num_classes: int = 1000
+    train_image_path: str = ""
+    train_label_path: str = ""
+    val_image_path: str = ""
+    val_label_path: str = ""
+    global_batch_size: int = 1024
+    microbatch_size: int = 128
+    shuffle: bool = True
+    seed: int = 0
+    cache_size: int = 256
+    mixup_alpha: float = 0.0
+    cutmix_alpha: float = 0.0
+    mixup_switch_prob: float = 0.5
+    three_augment: bool = False
+    color_jitter: float = 0.0
+    random_erasing: float = 0.0
+    repeated_aug: int = 1
+
+
+@dataclass
+class VisionEvalConfig(BaseConfig):
+    eval_every: int = 5
+
+
+@dataclass
+class VisionTrainConfig(BaseConfig):
+    run_name: str = "vit-ablation"
+    seed: int = 0
+    compute_dtype: str = "bf16"
+    param_dtype: str = "fp32"
+    optimizer_dtype: str = "fp32"
+    remat: str = "none"
+    max_epochs: int = 300
+    log_every: int = 50
+    pooling_type: PoolingType = PoolingType.cls
+    label_smoothing: float = 0.1
+    loss_type: str = "ce"
+    ema_decay: float = 0.0
+    z_loss_multiplier: float = 0.0
+    model: ModelConfig = field(default_factory=ModelConfig)
+    optimizer: OptimizerConfig = field(default_factory=OptimizerConfig)
+    scheduler: SchedulerConfig = field(default_factory=SchedulerConfig)
+    data: VisionDataConfig = field(default_factory=VisionDataConfig)
+    checkpoint: CheckpointConfig = field(default_factory=CheckpointConfig)
+    partition: PartitionConfig = field(default_factory=PartitionConfig)
+    eval: VisionEvalConfig = field(default_factory=VisionEvalConfig)
     wandb: WandbConfig = field(default_factory=WandbConfig)
 
     @property

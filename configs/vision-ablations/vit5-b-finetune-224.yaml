@@ -1,0 +1,85 @@
+run_name: vit5-b-finetune-224
+seed: 42
+compute_dtype: bf16
+param_dtype: fp32
+optimizer_dtype: fp32
+remat: full
+max_epochs: 20
+log_every: 50
+pooling_type: cls
+label_smoothing: 0.1
+loss_type: ce
+ema_decay: 0.0
+z_loss_multiplier: 0.0
+
+model:
+  d_model: 768
+  n_layers: 12
+  n_heads: 12
+  max_sequence_length: 201
+  mlp_ratio: 4.0
+  activation: gelu
+  block_type: attn
+  rope: true
+  rope_2d: true
+  rope_theta: 10000.0
+  alibi: false
+  qk_norm: true
+  layer_scale: true
+  layer_scale_init: 1.0e-04
+  drop_path_rate: 0.25
+  num_register_tokens: 4
+  register_rope_theta: 100.0
+  attention_dropout: 0.0
+  residual_dropout: 0.0
+  embedding_dropout: 0.0
+  tie_embeddings: false
+  rms_norm_eps: 1.0e-06
+  use_bias: false
+  compute_dtype: bf16
+
+optimizer:
+  optimizer_type: adamw
+  learning_rate: 1.0e-05
+  weight_decay: 0.1
+  beta1: 0.9
+  beta2: 0.999
+  eps: 1.0e-08
+  max_grad_norm: null
+
+scheduler:
+  scheduler_type: cosine
+  warmup_steps: -5
+  min_lr_ratio: 0.01
+
+data:
+  dataset: imagenet1k
+  image_size: 224
+  patch_size: 16
+  num_classes: 1000
+  train_image_path: ""
+  train_label_path: ""
+  val_image_path: ""
+  val_label_path: ""
+  global_batch_size: 512
+  microbatch_size: 64
+  shuffle: true
+  seed: 42
+  cache_size: 256
+  mixup_alpha: 0.0
+  cutmix_alpha: 0.0
+  three_augment: false
+  color_jitter: 0.3
+  random_erasing: 0.25
+  repeated_aug: 1
+
+checkpoint:
+  save_dir: ./runs/vit5-b-finetune-224
+  save_every: 5
+  keep_last: 3
+
+eval:
+  eval_every: 1
+
+wandb:
+  enabled: false

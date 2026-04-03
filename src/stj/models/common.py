@@ -18,6 +18,28 @@ def dropout(x: jax.Array, rate: float, deterministic: bool, key: Optional[jax.Ar
     return jnp.where(mask, x / keep_prob, 0.0)
 
 
+def drop_path(x: jax.Array, rate: float, deterministic: bool, key: Optional[jax.Array]) -> jax.Array:
+    """Per-sample stochastic depth: drops entire residual branch."""
+    if deterministic or rate <= 0.0:
+        return x
+    if key is None:
+        raise ValueError("drop_path requires a PRNG key when deterministic=False")
+    keep_prob = 1.0 - rate
+    shape = (x.shape[0],) + (1,) * (x.ndim - 1)
+    mask = jax.random.bernoulli(key, keep_prob, shape=shape)
+    return jnp.where(mask, x / keep_prob, 0.0)
+
+
+class LayerScale(nnx.Module):
+    """Learnable per-channel scaling (ViT-5 LayerScale)."""
+
+    def __init__(self, d_model: int, init_value: float = 1e-4):
+        self.gamma = nnx.Param(jnp.full((d_model,), init_value, dtype=jnp.float32))
+
+    def __call__(self, x: jax.Array) -> jax.Array:
+        return x * self.gamma
+
+
 def rotate_half(x: jax.Array) -> jax.Array:
     x1 = x[..., ::2]
     x2 = x[..., 1::2]
@@ -32,6 +54,29 @@ def build_rope_cache(seq_len: int, dim: int, dtype=jnp.float32) -> tuple[jax.Arr
     freqs = jnp.einsum("i,j->ij", positions, inv_freq)
     cos = jnp.repeat(jnp.cos(freqs), 2, axis=-1)
     sin = jnp.repeat(jnp.sin(freqs), 2, axis=-1)
+    return cos, sin
+
+
+def build_rope_2d_cache(
+    grid_h: int, grid_w: int, dim: int, *,
+    theta: float = 10000.0, dtype=jnp.float32,
+) -> tuple[jax.Array, jax.Array]:
+    """Factorized 2D RoPE. First half of dim = row freqs, second half = col freqs."""
+    half = dim // 2
+    quarter = half // 2
+    inv_freq = 1.0 / (theta ** (jnp.arange(0, quarter, dtype=dtype) / float(quarter)))
+    rows = jnp.arange(grid_h, dtype=dtype)
+    cols = jnp.arange(grid_w, dtype=dtype)
+    row_freqs = jnp.einsum("i,j->ij", rows, inv_freq)   # (H, quarter)
+    col_freqs = jnp.einsum("i,j->ij", cols, inv_freq)   # (W, quarter)
+    row_freqs = jnp.repeat(row_freqs, grid_w, axis=0)    # (H*W, quarter)
+    col_freqs = jnp.tile(col_freqs, (grid_h, 1))         # (H*W, quarter)
+    row_cos = jnp.repeat(jnp.cos(row_freqs), 2, axis=-1)  # (H*W, half)
+    row_sin = jnp.repeat(jnp.sin(row_freqs), 2, axis=-1)
+    col_cos = jnp.repeat(jnp.cos(col_freqs), 2, axis=-1)  # (H*W, half)
+    col_sin = jnp.repeat(jnp.sin(col_freqs), 2, axis=-1)
+    cos = jnp.concatenate([row_cos, col_cos], axis=-1)    # (H*W, dim)
+    sin = jnp.concatenate([row_sin, col_sin], axis=-1)
     return cos, sin
 
 
