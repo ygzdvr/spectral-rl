@@ -87,6 +87,11 @@ def build_attention_bias_base(
     return bias
 
 
+def build_bidirectional_attention_bias(seq_len: int, *, dtype=jnp.float32) -> jax.Array:
+    """Non-causal attention bias for bidirectional models (e.g. video/vision encoders)."""
+    return jnp.zeros((1, 1, seq_len, seq_len), dtype=dtype)
+
+
 def attention_bias_from_inputs(
     *,
     base_bias: jax.Array,

@@ -1,0 +1,76 @@
+run_name: k400-s-6s6m
+seed: 6198
+compute_dtype: bf16
+param_dtype: fp32
+optimizer_dtype: fp32
+remat: full
+max_epochs: 30
+log_every: 50
+pooling_type: mean
+label_smoothing: 0.1
+z_loss_multiplier: 0.0
+
+model:
+  d_model: 384
+  n_layers: 12
+  n_heads: 6
+  max_sequence_length: 197
+  mlp_ratio: 4.0
+  activation: swiglu
+  block_type: stu
+  layer_block_types: ['stu', 'stu', 'stu', 'stu', 'stu', 'stu', 'mamba', 'mamba', 'mamba', 'mamba', 'mamba', 'mamba']
+  rope: false
+  alibi: false
+  attention_dropout: 0.0
+  residual_dropout: 0.1
+  embedding_dropout: 0.1
+  tie_embeddings: false
+  rms_norm_eps: 1.0e-06
+  use_bias: false
+  stu_num_eigh: 48
+  mamba_chunk_size: 197
+  moe_num_experts: 1
+
+optimizer:
+  optimizer_type: adamw
+  learning_rate: 1.0e-04
+  weight_decay: 0.03
+  beta1: 0.9
+  beta2: 0.999
+  eps: 1.0e-08
+  max_grad_norm: 1.0
+
+scheduler:
+  scheduler_type: cosine
+  warmup_steps: 5000
+  min_lr_ratio: 0.01
+
+data:
+  dataset: kinetics400
+  num_classes: 400
+  num_frames: 16
+  temporal_stride: 4
+  image_size: 224
+  patch_size: 16
+  train_frames_path: /scratch/gpfs/EHAZAN/tharuntk/kinetics400/processed/train_frames.npy
+  train_label_path: /scratch/gpfs/EHAZAN/tharuntk/kinetics400/processed/train_labels.npy
+  val_frames_path: /scratch/gpfs/EHAZAN/tharuntk/kinetics400/processed/val_frames.npy
+  val_label_path: /scratch/gpfs/EHAZAN/tharuntk/kinetics400/processed/val_labels.npy
+  global_batch_size: 256
+  microbatch_size: 32
+  shuffle: true
+  seed: 6198
+  cache_size: 256
+
+checkpoint:
+  save_dir: /scratch/gpfs/EHAZAN/tharuntk/checkpoints/video-ablations/k400-s-6s6m
+  save_every: 5
+  keep_last: 3
+
+eval:
+  eval_every: 5
+
+wandb:
+  enabled: true
+  project: video-encoder-ablations
+  tags: [k400-s, kinetics400, 6s6m]

@@ -4,6 +4,16 @@ from .mamba import Mamba2Mixer, MambaMixer
 from .moe import MoELayer
 from .olmo_jax import OLMoJax
 from .stu import STUMixer
+from .video import PatchEmbedding, VideoTransformer
 
-__all__ = ["BlockFactory", "Mamba2Mixer", "MambaMixer", "MoELayer", "MultiHeadAttention", "OLMoJax", "STUMixer"]
-
+__all__ = [
+    "BlockFactory",
+    "Mamba2Mixer",
+    "MambaMixer",
+    "MoELayer",
+    "MultiHeadAttention",
+    "OLMoJax",
+    "PatchEmbedding",
+    "STUMixer",
+    "VideoTransformer",
+]
