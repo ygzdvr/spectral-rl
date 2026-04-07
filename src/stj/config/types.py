@@ -189,6 +189,8 @@ class SchedulerConfig(BaseConfig):
 class DataConfig(BaseConfig):
     train_paths: list[str] = field(default_factory=list)
     eval_paths: list[str] = field(default_factory=list)
+    train_loss_mask_paths: list[str] = field(default_factory=list)
+    eval_loss_mask_paths: list[str] = field(default_factory=list)
     global_batch_size: int = 128
     microbatch_size: int = 32
     shuffle: bool = True

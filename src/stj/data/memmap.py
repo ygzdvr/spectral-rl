@@ -15,11 +15,21 @@ class MemMapSequenceDataset:
     dtype: str = "uint16"
     ignore_index: int = -100
     document_paths: Optional[list[str]] = None
+    loss_mask_paths: Optional[list[str]] = None
 
     def __post_init__(self) -> None:
         self.record_length = self.sequence_length + 1
-        self.arrays = [self._open_array(path) for path in self.paths]
-        self.doc_arrays = [self._open_array(path) for path in self.document_paths] if self.document_paths else None
+        self.arrays = [self._open_array(path, self.record_length, self.dtype) for path in self.paths]
+        self.doc_arrays = (
+            [self._open_array(path, self.record_length, self.dtype) for path in self.document_paths]
+            if self.document_paths
+            else None
+        )
+        self.loss_mask_arrays = (
+            [self._open_array(path, self.sequence_length, "uint8") for path in self.loss_mask_paths]
+            if self.loss_mask_paths
+            else None
+        )
         self.offsets = []
         count = 0
         for array in self.arrays:
@@ -28,14 +38,14 @@ class MemMapSequenceDataset:
         self.offsets_array = np.asarray(self.offsets, dtype=np.int64)
         self.total_size = count
 
-    def _open_array(self, path: str):
+    def _open_array(self, path: str, record_length: int, dtype: str):
         path_obj = Path(path)
-        itemsize = np.dtype(self.dtype).itemsize
+        itemsize = np.dtype(dtype).itemsize
         total_items = path_obj.stat().st_size // itemsize
-        num_records = total_items // self.record_length
+        num_records = total_items // record_length
         if num_records == 0:
-            raise ValueError(f"{path} contains no complete records for record_length={self.record_length}")
-        return np.memmap(path, mode="r", dtype=self.dtype, shape=(num_records, self.record_length))
+            raise ValueError(f"{path} contains no complete records for record_length={record_length}")
+        return np.memmap(path, mode="r", dtype=dtype, shape=(num_records, record_length))
 
     def __len__(self) -> int:
         return self.total_size
@@ -66,6 +76,8 @@ class MemMapSequenceDataset:
         }
         if self.doc_arrays is not None:
             batch["document_ids"] = np.empty((indices.size, self.sequence_length), dtype=np.int32)
+        if self.loss_mask_arrays is not None:
+            batch["loss_mask"] = np.empty((indices.size, self.sequence_length), dtype=bool)
 
         for array_index in np.unique(array_indices):
             positions = np.flatnonzero(array_indices == array_index)
@@ -75,6 +87,9 @@ class MemMapSequenceDataset:
             if self.doc_arrays is not None:
                 doc_records = np.asarray(self.doc_arrays[array_index][local_indices[positions]], dtype=np.int32)
                 batch["document_ids"][positions] = doc_records[:, :-1]
+            if self.loss_mask_arrays is not None:
+                loss_mask = np.asarray(self.loss_mask_arrays[array_index][local_indices[positions]], dtype=bool)
+                batch["loss_mask"][positions] = loss_mask
         return batch
 
     def __getitem__(self, index: int) -> dict[str, np.ndarray]:

@@ -37,3 +37,24 @@ def test_memmap_batch_lookup_preserves_requested_order_across_shards(tmp_path: P
     expected = np.vstack([shard_b[1], shard_a[1], shard_b[2]]).astype(np.int32)
     np.testing.assert_array_equal(batch["input_ids"], expected[:, :-1])
     np.testing.assert_array_equal(batch["labels"], expected[:, 1:])
+
+
+def test_memmap_batch_can_load_loss_masks(tmp_path: Path):
+    tokens = np.arange(3 * 5, dtype=np.uint16).reshape(3, 5)
+    masks = np.array(
+        [
+            [1, 0, 0, 1],
+            [0, 1, 0, 1],
+            [1, 1, 1, 0],
+        ],
+        dtype=np.uint8,
+    )
+    token_path = tmp_path / "train.bin"
+    mask_path = tmp_path / "mask.bin"
+    _write_memmap(token_path, tokens)
+    _write_memmap(mask_path, masks)
+
+    dataset = MemMapSequenceDataset([str(token_path)], sequence_length=4, loss_mask_paths=[str(mask_path)])
+    batch = dataset.get_batch(np.asarray([2, 0], dtype=np.int64))
+
+    np.testing.assert_array_equal(batch["loss_mask"], masks[[2, 0]].astype(bool))

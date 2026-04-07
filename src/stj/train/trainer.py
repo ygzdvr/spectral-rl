@@ -144,6 +144,7 @@ class Trainer:
             sequence_length=self.cfg.model.max_sequence_length,
             dtype=self.cfg.data.memmap_dtype,
             ignore_index=self.cfg.data.ignore_index,
+            loss_mask_paths=(self.cfg.data.train_loss_mask_paths if train else self.cfg.data.eval_loss_mask_paths) or None,
         )
         iterator = DeterministicShardedBatchIterator(
             dataset,
@@ -187,6 +188,9 @@ class Trainer:
 
             def pure_loss_fn(params, micro_batch, micro_key):
                 model_i = nnx.merge(model_graphdef, params)
+                labels = micro_batch["labels"]
+                if "loss_mask" in micro_batch:
+                    labels = jnp.where(micro_batch["loss_mask"], labels, ignore_index)
                 output = model_i(
                     micro_batch["input_ids"],
                     document_ids=micro_batch.get("document_ids"),
@@ -195,7 +199,7 @@ class Trainer:
                 )
                 return cross_entropy_loss(
                     output["logits"],
-                    micro_batch["labels"],
+                    labels,
                     ignore_index=ignore_index,
                     z_loss_multiplier=z_loss_multiplier,
                     moe_aux_loss=output.get("moe_aux_loss"),
@@ -286,6 +290,9 @@ class Trainer:
 
             def eval_micro(carry, micro_batch):
                 acc_loss, acc_ce, acc_z, acc_moe, acc_tokens = carry
+                labels = micro_batch["labels"]
+                if "loss_mask" in micro_batch:
+                    labels = jnp.where(micro_batch["loss_mask"], labels, ignore_index)
                 output = model(
                     micro_batch["input_ids"],
                     document_ids=micro_batch.get("document_ids"),
@@ -293,7 +300,7 @@ class Trainer:
                 )
                 loss, aux = cross_entropy_loss(
                     output["logits"],
-                    micro_batch["labels"],
+                    labels,
                     ignore_index=ignore_index,
                     z_loss_multiplier=z_loss_multiplier,
                     moe_aux_loss=output.get("moe_aux_loss"),
@@ -430,6 +437,9 @@ class Trainer:
         return eval_metrics
 
     def save_checkpoint(self):
+        # Sync trained parameters from loop_state back to model/optimizer objects.
+        # Training updates loop_state.nnx_state inside JIT but not self.model.
+        nnx.update((self.model, self.optimizer), self.loop_state.nnx_state)
         self.checkpoints.save(
             step=int(self.loop_state.step),
             model=self.model,
