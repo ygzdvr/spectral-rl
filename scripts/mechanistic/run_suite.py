@@ -10,7 +10,11 @@ import time
 from pathlib import Path
 
 
-TASKS = ["copy", "induction", "associative", "selective_copy", "needle"]
+TASKS = [
+    "copy", "induction", "associative", "selective_copy", "needle",
+    "counting", "parity", "state_tracking",
+    "copy_count", "state_retrieve", "selective_parity",
+]
 MIXERS = ["attn", "stu", "mamba", "attn_stu", "attn_mamba", "stu_mamba", "attn_stu_mamba"]
 
 

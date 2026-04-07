@@ -157,12 +157,106 @@ def accuracy_needle(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dic
     return {"token_accuracy": float(correct.mean()), "region": "needle_retrieval"}
 
 
+def accuracy_copy_count(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy on both the copy region and the count position."""
+    k = seq_len // 4
+    # Copy region: preds[:, k+1 : 2*k+1] should match records[:, k+2 : 2*k+2]
+    copy_target = records[:, k + 2 : 2 * k + 2].astype(np.int32)
+    copy_pred = preds[:, k + 1 : 2 * k + 1]
+    copy_correct = (copy_pred == copy_target)
+    copy_token_acc = float(copy_correct.mean())
+    copy_seq_acc = float(copy_correct.all(axis=1).mean())
+
+    # Count position: sep2_pos = 2*k+2, answer at sep2_pos+2
+    sep2_pos = 2 * k + 2
+    count_target = records[:, sep2_pos + 2].astype(np.int32)
+    count_pred = preds[:, sep2_pos + 1]
+    count_acc = float((count_pred == count_target).mean())
+
+    return {
+        "token_accuracy": (copy_token_acc + count_acc) / 2.0,
+        "copy_token_accuracy": copy_token_acc,
+        "copy_seq_accuracy": copy_seq_acc,
+        "count_accuracy": count_acc,
+        "region": "copy_count",
+    }
+
+
+def accuracy_state_retrieve(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy on the retrieved input token (given target state query)."""
+    body_len = seq_len // 2
+    sep_pos = body_len + 1
+    # Answer at sep_pos+2, predicted at sep_pos+1
+    target = records[:, sep_pos + 2].astype(np.int32)
+    pred_at = preds[:, sep_pos + 1]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "state_retrieve"}
+
+
+def accuracy_selective_parity(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy on selective copy region and parity token."""
+    correct_copy_tokens = 0
+    total_copy_tokens = 0
+    correct_seqs = 0
+    parity_correct = 0
+    parity_total = 0
+
+    for i in range(records.shape[0]):
+        row = records[i]
+        # Find both SEP positions
+        sep_positions = np.where(row == SEP)[0]
+        if len(sep_positions) < 2:
+            continue
+        sep1_pos = sep_positions[0]
+        sep2_pos = sep_positions[1]
+
+        # Copy region: between sep1 and sep2
+        targets = []
+        for j in range(sep1_pos + 1, sep2_pos):
+            if row[j] == PAD:
+                break
+            targets.append(int(row[j]))
+
+        seq_correct = True
+        for k_idx, t in enumerate(targets):
+            pred_pos = sep1_pos + k_idx
+            if pred_pos < preds.shape[1]:
+                if preds[i, pred_pos] == t:
+                    correct_copy_tokens += 1
+                else:
+                    seq_correct = False
+            total_copy_tokens += 1
+
+        if seq_correct and len(targets) > 0:
+            correct_seqs += 1
+
+        # Parity: answer at sep2_pos+1, predicted at sep2_pos
+        if sep2_pos + 1 < len(row) and row[sep2_pos + 1] != PAD:
+            parity_total += 1
+            if sep2_pos < preds.shape[1] and preds[i, sep2_pos] == int(row[sep2_pos + 1]):
+                parity_correct += 1
+
+    n = records.shape[0]
+    copy_token_acc = correct_copy_tokens / total_copy_tokens if total_copy_tokens > 0 else 0.0
+    parity_acc = parity_correct / parity_total if parity_total > 0 else 0.0
+    return {
+        "token_accuracy": (copy_token_acc + parity_acc) / 2.0,
+        "copy_token_accuracy": copy_token_acc,
+        "copy_seq_accuracy": correct_seqs / n if n > 0 else 0.0,
+        "parity_accuracy": parity_acc,
+        "region": "selective_parity",
+    }
+
+
 ACCURACY_FNS = {
     "copy": accuracy_copy,
     "induction": accuracy_induction,
     "associative": accuracy_associative,
     "selective_copy": accuracy_selective_copy,
     "needle": accuracy_needle,
+    "copy_count": accuracy_copy_count,
+    "state_retrieve": accuracy_state_retrieve,
+    "selective_parity": accuracy_selective_parity,
 }
 
 

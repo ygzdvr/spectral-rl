@@ -3,7 +3,7 @@ seed: 42
 compute_dtype: bf16
 param_dtype: fp32
 optimizer_dtype: fp32
-remat: none
+remat: full
 max_steps: 4000
 log_every: 50
 

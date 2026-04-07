@@ -307,6 +307,173 @@ def generate_state_tracking(rng: np.random.Generator, num: int, seq_len: int) ->
 
 
 # ---------------------------------------------------------------------------
+# Compound tasks – require *both* retrieval and aggregation primitives.
+# ---------------------------------------------------------------------------
+
+
+def generate_copy_count(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Copy a prefix, then count occurrences of a query token in that prefix.
+
+    [BOS] a1 a2 … ak [SEP] a1 a2 … ak [SEP] query_token count_token [PAD…]
+
+    The copy region tests verbatim recall (attention).
+    The count region tests aggregation over the prefix (SSM).
+    k = seq_len // 4  (leave room for copy + count suffix)
+    """
+    k = seq_len // 4
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+
+    payload = _rand_content(rng, (num, k))
+    records[:, 0] = BOS
+    records[:, 1 : k + 1] = payload
+    records[:, k + 1] = SEP
+    records[:, k + 2 : 2 * k + 2] = payload  # copy target
+
+    sep2_pos = 2 * k + 2
+    records[:, sep2_pos] = SEP
+
+    query_tokens = _rand_content(rng, (num,))
+    records[:, sep2_pos + 1] = query_tokens
+
+    for i in range(num):
+        count = int(np.sum(payload[i] == query_tokens[i]))
+        records[i, sep2_pos + 2] = CONTENT_LO + min(count, NUM_CONTENT - 1)
+
+    # Loss on copy region AND count position
+    loss_mask[:, k + 1 : 2 * k + 1] = 1   # copy targets
+    loss_mask[:, sep2_pos + 1] = 1          # count target
+    return records, loss_mask
+
+
+def generate_state_retrieve(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Track automaton state, then retrieve the input that first caused a target state.
+
+    [BOS] i1 i2 … iN [SEP] target_state_token first_input_token [PAD…]
+
+    State tracking requires a running recurrence (SSM).
+    Retrieving the causal input requires positional recall (attention).
+    Uses the same 4-state, 4-input automaton as state_tracking.
+    """
+    n_states = 4
+    n_inputs = 4
+    input_lo = CONTENT_LO
+    input_hi = CONTENT_LO + n_inputs  # exclusive
+    state_tokens = [CONTENT_LO + n_inputs + s for s in range(n_states)]
+
+    # Fixed transition table (same seed as state_tracking)
+    table_rng = np.random.default_rng(12345)
+    transitions = table_rng.integers(0, n_states, size=(n_states, n_inputs))
+
+    body_len = seq_len // 2
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    inputs = rng.integers(input_lo, input_hi, size=(num, body_len), dtype=np.uint16)
+    records[:, 1 : body_len + 1] = inputs
+
+    sep_pos = body_len + 1
+    records[:, sep_pos] = SEP
+
+    for i in range(num):
+        state = 0
+        # Track which states were visited and which input caused the first visit
+        first_visit_input = {}  # state -> input token that first caused entry
+        for t in range(body_len):
+            inp_idx = int(inputs[i, t]) - input_lo
+            next_state = int(transitions[state, inp_idx])
+            if next_state != 0 and next_state not in first_visit_input:
+                first_visit_input[next_state] = int(inputs[i, t])
+            state = next_state
+
+        # Pick a target state that was actually visited (not state 0, which is initial)
+        visited = [s for s in first_visit_input.keys()]
+        if len(visited) == 0:
+            # Rare edge case: automaton never left state 0 — use state 0 with input 0
+            target_state = 0
+            answer_input = int(inputs[i, 0])
+        else:
+            target_state = visited[rng.integers(0, len(visited))]
+            answer_input = first_visit_input[target_state]
+
+        records[i, sep_pos + 1] = state_tokens[target_state]
+        records[i, sep_pos + 2] = answer_input
+
+    # Loss on the answer position (the retrieved input)
+    loss_mask[:, sep_pos + 1] = 1
+    return records, loss_mask
+
+
+def generate_selective_parity(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Selective copy of marked tokens, then report how many tokens were marked (parity).
+
+    [BOS] x1 [M] x2 x3 [M] x4 … [SEP] x2 x4 … [SEP] parity_token [PAD…]
+
+    Selective copy requires selective attention (attention).
+    Counting marked tokens and computing parity requires global aggregation (SSM).
+    parity_token = CONTENT_LO (even) or CONTENT_LO+1 (odd).
+    """
+    src_len = seq_len // 3
+    n_marked = src_len // 3
+
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    for row in range(num):
+        src = _rand_content(rng, (src_len,))
+        mark_positions = np.sort(rng.choice(np.arange(1, src_len), size=n_marked, replace=False))
+
+        write_pos = 1
+        marked_values = []
+        for idx in range(src_len):
+            if idx in mark_positions:
+                records[row, write_pos] = MARKER
+                write_pos += 1
+                if write_pos >= seq_len:
+                    break
+            records[row, write_pos] = src[idx]
+            if idx in mark_positions:
+                marked_values.append(src[idx])
+            write_pos += 1
+            if write_pos >= seq_len:
+                break
+
+        # First SEP: start of copy region
+        if write_pos < seq_len:
+            records[row, write_pos] = SEP
+            write_pos += 1
+
+        target_start = write_pos
+        for val in marked_values:
+            if write_pos >= seq_len + 1:
+                break
+            records[row, write_pos] = val
+            write_pos += 1
+
+        # Second SEP: parity suffix
+        if write_pos < seq_len + 1:
+            records[row, write_pos] = SEP
+            sep2_pos = write_pos
+            write_pos += 1
+
+            # Parity of n_marked (number of marked tokens actually written)
+            parity = len(marked_values) % 2
+            records[row, write_pos] = CONTENT_LO + parity
+            write_pos += 1
+
+            # Loss on copy region AND parity position
+            if target_start > 0:
+                start_idx = target_start - 1
+                end_idx = max(start_idx, sep2_pos - 1)
+                loss_mask[row, start_idx:end_idx] = 1
+            loss_mask[row, sep2_pos] = 1  # parity target
+
+    return records, loss_mask
+
+
+# ---------------------------------------------------------------------------
 TASKS = {
     "copy": generate_copy,
     "induction": generate_induction,
@@ -316,6 +483,9 @@ TASKS = {
     "counting": generate_counting,
     "parity": generate_parity,
     "state_tracking": generate_state_tracking,
+    "copy_count": generate_copy_count,
+    "state_retrieve": generate_state_retrieve,
+    "selective_parity": generate_selective_parity,
 }
 
 

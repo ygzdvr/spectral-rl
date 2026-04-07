@@ -5,7 +5,11 @@ import argparse
 from pathlib import Path
 
 
-TASKS = ["copy", "induction", "associative", "selective_copy", "needle", "counting", "parity", "state_tracking"]
+TASKS = [
+    "copy", "induction", "associative", "selective_copy", "needle",
+    "counting", "parity", "state_tracking",
+    "copy_count", "state_retrieve", "selective_parity",
+]
 
 MIXERS = {
     "attn": {
@@ -104,7 +108,7 @@ seed: 42
 compute_dtype: bf16
 param_dtype: fp32
 optimizer_dtype: fp32
-remat: none
+remat: {remat}
 max_steps: {max_steps}
 log_every: 50
 
@@ -212,9 +216,14 @@ def main() -> None:
     presets = PARAM_MATCHED_SCALES[args.scale]
     total = 0
 
+    # Mixer types that combine STU and Mamba need gradient checkpointing
+    # because both branches store large intermediates (FFT buffers + scan states).
+    _REMAT_MIXERS = {"stu_mamba", "attn_stu_mamba", "alt_stu_mamba", "alt_attn_stu_mamba"}
+
     def _write_config(task, mixer_name, block_type, attn_ratio, stu_ratio, mamba_ratio, layer_block_types_str=""):
         nonlocal total
         dims = presets[mixer_name]
+        remat = "full" if mixer_name in _REMAT_MIXERS else "none"
         content = CONFIG_TEMPLATE.format(
             task=task,
             mixer=mixer_name,
@@ -224,6 +233,7 @@ def main() -> None:
             attn_ratio=_fmt_ratio(attn_ratio),
             stu_ratio=_fmt_ratio(stu_ratio),
             mamba_ratio=_fmt_ratio(mamba_ratio),
+            remat=remat,
             rope="true" if "attn" in mixer_name else "false",
             d_model=dims["d_model"],
             n_layers=dims["n_layers"],
