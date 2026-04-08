@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from typing import Optional
 
 import jax
@@ -9,7 +10,7 @@ from flax import nnx
 from stj.config import BlockType, ModelConfig
 
 from .attention import MultiHeadAttention
-from .common import FeedForward, LayerScale, RMSNorm, drop_path, dropout
+from .common import Dense, FeedForward, LayerScale, RMSNorm, drop_path, dropout
 from .mamba import Mamba2Mixer, MambaMixer
 from .moe import make_ff_or_moe
 from .stu import STUMixer
@@ -175,6 +176,17 @@ class MixedBlock(nnx.Module):
             self.stu = STUMixer(config, rngs=rngs) if include_stu else None
             self.mamba = _make_mamba_mixer(config, rngs=rngs) if include_mamba else None
 
+        # Per-branch gating: learned W_gate per branch with SiLU
+        self.n_branches = int(include_attn) + int(include_stu) + int(include_mamba)
+        if config.head_gating and self.n_branches > 0:
+            key = rngs.params()
+            limit = 1.0 / math.sqrt(max(config.d_model, 1))
+            self.branch_W_gate = nnx.Param(
+                jax.random.uniform(key, (self.n_branches, config.d_model, config.d_model), minval=-limit, maxval=limit)
+            )
+        else:
+            self.branch_W_gate = None
+
         self.ff = make_ff_or_moe(config, rngs=rngs)
         self.layer_scale_1 = LayerScale(config.d_model, config.layer_scale_init) if config.layer_scale else None
         self.layer_scale_2 = LayerScale(config.d_model, config.layer_scale_init) if config.layer_scale else None
@@ -192,7 +204,7 @@ class MixedBlock(nnx.Module):
         deterministic: bool = True,
         dropout_key: Optional[jax.Array] = None,
     ) -> jax.Array:
-        k1, k2, k_attn = (jax.random.split(dropout_key, 3) if dropout_key is not None else (None, None, None))
+        k1, k2, k_attn, k_branch = (jax.random.split(dropout_key, 4) if dropout_key is not None else (None, None, None, None))
         h = self.norm1(x)
         branches = []
         if self.attn is not None:
@@ -212,6 +224,18 @@ class MixedBlock(nnx.Module):
             branches.append(self.stu(h))
         if self.mamba is not None:
             branches.append(self.mamba(h))
+        # Branch-level head dropout: drop entire branch outputs
+        if self.config.head_dropout > 0.0 and not deterministic and k_branch is not None:
+            bsz = x.shape[0]
+            n_branches = len(branches)
+            keep_prob = 1.0 - self.config.head_dropout
+            branch_mask = jax.random.bernoulli(k_branch, keep_prob, shape=(n_branches, bsz, 1, 1))
+            branches = [b * (m / keep_prob) for b, m in zip(branches, branch_mask)]
+        # Branch-level gating: per-branch learned gating with SiLU
+        if self.branch_W_gate is not None:
+            for i in range(len(branches)):
+                gate = jax.nn.silu(h @ self.branch_W_gate[i])
+                branches[i] = branches[i] * gate
         if self.use_true_heads:
             mixed = jnp.concatenate(branches, axis=-1)
         else:
