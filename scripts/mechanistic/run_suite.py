@@ -15,7 +15,10 @@ TASKS = [
     "counting", "parity", "state_tracking",
     "copy_count", "state_retrieve", "selective_parity",
 ]
-MIXERS = ["attn", "stu", "mamba", "attn_stu", "attn_mamba", "stu_mamba", "attn_stu_mamba"]
+MIXERS = [
+    "attn", "stu", "mamba", "attn_stu", "attn_mamba", "stu_mamba", "attn_stu_mamba",
+    "alt_attn_stu", "alt_attn_mamba", "alt_stu_mamba", "alt_attn_stu_mamba",
+]
 
 
 def run_and_log(cmd: list[str], log_path: Path, *, env: dict[str, str] | None = None) -> None:

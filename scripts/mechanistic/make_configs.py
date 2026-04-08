@@ -96,9 +96,9 @@ PARAM_MATCHED_SCALES = {
         "stu": {"d_model": 208, "n_layers": 8, "n_heads": 8, "stu_num_eigh": 16, "mamba_d_state": 64},
         "mamba": {"d_model": 152, "n_layers": 8, "n_heads": 8, "stu_num_eigh": 16, "mamba_d_state": 64},
         "attn_stu": {"d_model": 168, "n_layers": 8, "n_heads": 8, "stu_num_eigh": 16, "mamba_d_state": 64},
-        "attn_mamba": {"d_model": 132, "n_layers": 8, "n_heads": 8, "stu_num_eigh": 16, "mamba_d_state": 64},
-        "stu_mamba": {"d_model": 132, "n_layers": 8, "n_heads": 8, "stu_num_eigh": 16, "mamba_d_state": 64},
-        "attn_stu_mamba": {"d_model": 124, "n_layers": 8, "n_heads": 8, "stu_num_eigh": 16, "mamba_d_state": 64},
+        "attn_mamba": {"d_model": 128, "n_layers": 8, "n_heads": 8, "stu_num_eigh": 16, "mamba_d_state": 64},
+        "stu_mamba": {"d_model": 136, "n_layers": 8, "n_heads": 8, "stu_num_eigh": 16, "mamba_d_state": 64},
+        "attn_stu_mamba": {"d_model": 120, "n_layers": 8, "n_heads": 8, "stu_num_eigh": 16, "mamba_d_state": 64},
     },
 }
 

@@ -41,6 +41,14 @@ class LayerScale(nnx.Module):
 
 
 def rotate_half(x: jax.Array) -> jax.Array:
+    dim = x.shape[-1]
+    # For odd dim, rotate only the first dim-1 (even) elements and keep the last one.
+    if dim % 2 == 1:
+        x_even = x[..., :dim - 1]
+        x1 = x_even[..., ::2]
+        x2 = x_even[..., 1::2]
+        out = jnp.stack((-x2, x1), axis=-1).reshape(*x.shape[:-1], dim - 1)
+        return jnp.concatenate([out, x[..., -1:]], axis=-1)
     x1 = x[..., ::2]
     x2 = x[..., 1::2]
     out = jnp.stack((-x2, x1), axis=-1)
@@ -54,6 +62,11 @@ def build_rope_cache(seq_len: int, dim: int, dtype=jnp.float32) -> tuple[jax.Arr
     freqs = jnp.einsum("i,j->ij", positions, inv_freq)
     cos = jnp.repeat(jnp.cos(freqs), 2, axis=-1)
     sin = jnp.repeat(jnp.sin(freqs), 2, axis=-1)
+    # When dim is odd, repeat produces 2*(dim//2) = dim-1 columns.
+    # Pad with cos=1, sin=0 so the last dimension passes through unchanged.
+    if dim % 2 == 1:
+        cos = jnp.concatenate([cos, jnp.ones((seq_len, 1), dtype=dtype)], axis=-1)
+        sin = jnp.concatenate([sin, jnp.zeros((seq_len, 1), dtype=dtype)], axis=-1)
     return cos, sin
 
 
