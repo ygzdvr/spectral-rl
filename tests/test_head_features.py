@@ -138,7 +138,7 @@ def test_true_heads_validation_error():
         stu_num_eigh=4,
         mamba_expand=2,
     )
-    with pytest.raises(ValueError, match="Active head counts must sum to n_heads"):
+    with pytest.raises(ValueError, match="Head counts must sum to n_heads"):
         MixedBlock(
             cfg,
             include_attn=True,
@@ -148,8 +148,8 @@ def test_true_heads_validation_error():
         )
 
 
-def test_old_mode_still_works():
-    """When all head counts are 0, old weighted-average mode is used."""
+def test_heads_derived_from_ratios():
+    """When head counts are 0, heads are derived from ratios."""
     cfg = ModelConfig(
         vocab_size=64,
         d_model=32,
@@ -157,6 +157,9 @@ def test_old_mode_still_works():
         n_heads=4,
         max_sequence_length=8,
         block_type=BlockType.attn_stu_mamba,
+        attn_ratio=2.0,
+        stu_ratio=1.0,
+        mamba_ratio=1.0,
         stu_num_eigh=4,
         mamba_expand=2,
     )

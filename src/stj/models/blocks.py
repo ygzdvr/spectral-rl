@@ -145,57 +145,46 @@ class MixedBlock(nnx.Module):
         self.norm1 = RMSNorm(config.d_model, eps=config.rms_norm_eps)
         self.norm2 = RMSNorm(config.d_model, eps=config.rms_norm_eps)
 
-        self.use_multi_head = (config.attn_heads + config.stu_heads + config.mamba_heads) > 0
+        head_dim = config.d_model // config.n_heads
 
-        if self.use_multi_head:
-            head_dim = config.d_model // config.n_heads
-            # Validate: active heads must sum to n_heads
-            active_heads = 0
-            if include_attn:
-                active_heads += config.attn_heads
-            if include_stu:
-                active_heads += config.stu_heads
-            if include_mamba:
-                active_heads += config.mamba_heads
-            if active_heads != config.n_heads:
-                raise ValueError(
-                    f"Active head counts must sum to n_heads={config.n_heads}, "
-                    f"got {active_heads} (attn={config.attn_heads if include_attn else 0}, "
-                    f"stu={config.stu_heads if include_stu else 0}, "
-                    f"mamba={config.mamba_heads if include_mamba else 0})"
-                )
-            attn_dim = config.attn_heads * head_dim if include_attn else 0
-            stu_dim = config.stu_heads * head_dim if include_stu else 0
-            mamba_dim = config.mamba_heads * head_dim if include_mamba else 0
-            self.attn = MultiHeadAttention(config, rngs=rngs, branch_dim=attn_dim) if include_attn else None
-            self.stu = STUMixer(config, rngs=rngs, branch_dim=stu_dim) if include_stu else None
-            self.mamba = _make_mamba_mixer(config, rngs=rngs, branch_dim=mamba_dim) if include_mamba else None
+        # Determine head counts: use explicit fields if set, else derive from ratios
+        has_explicit_heads = (config.attn_heads + config.stu_heads + config.mamba_heads) > 0
+        if has_explicit_heads:
+            n_attn = config.attn_heads if include_attn else 0
+            n_stu = config.stu_heads if include_stu else 0
+            n_mamba = config.mamba_heads if include_mamba else 0
         else:
-            self.attn = MultiHeadAttention(config, rngs=rngs) if include_attn else None
-            self.stu = STUMixer(config, rngs=rngs) if include_stu else None
-            self.mamba = _make_mamba_mixer(config, rngs=rngs) if include_mamba else None
+            n_attn = int(config.attn_ratio) if include_attn else 0
+            n_stu = int(config.stu_ratio) if include_stu else 0
+            n_mamba = int(config.mamba_ratio) if include_mamba else 0
 
-        # Per-branch gating: learned W_gate per branch with SiLU
-        # Gate input is d_model, gate output matches each branch's output dim
+        active_heads = n_attn + n_stu + n_mamba
+        if active_heads != config.n_heads:
+            raise ValueError(
+                f"Head counts must sum to n_heads={config.n_heads}, "
+                f"got {active_heads} (attn={n_attn}, stu={n_stu}, mamba={n_mamba})"
+            )
+
+        attn_dim = n_attn * head_dim
+        stu_dim = n_stu * head_dim
+        mamba_dim = n_mamba * head_dim
+        self.attn = MultiHeadAttention(config, rngs=rngs, branch_dim=attn_dim) if include_attn else None
+        self.stu = STUMixer(config, rngs=rngs, branch_dim=stu_dim) if include_stu else None
+        self.mamba = _make_mamba_mixer(config, rngs=rngs, branch_dim=mamba_dim) if include_mamba else None
+
+        # Per-branch gating: learned gate per branch with SiLU
         self.n_branches = int(include_attn) + int(include_stu) + int(include_mamba)
         if config.head_gating and self.n_branches > 0:
-            if self.use_multi_head:
-                # Each branch has its own output dim; build per-branch gates
-                branch_dims = []
-                if include_attn:
-                    branch_dims.append(attn_dim)
-                if include_stu:
-                    branch_dims.append(stu_dim)
-                if include_mamba:
-                    branch_dims.append(mamba_dim)
-                self.branch_gates = nnx.List([
-                    Dense(config.d_model, bd, use_bias=False, rngs=rngs) for bd in branch_dims
-                ])
-            else:
-                self.branch_gates = nnx.List([
-                    Dense(config.d_model, config.d_model, use_bias=False, rngs=rngs)
-                    for _ in range(self.n_branches)
-                ])
+            branch_dims = []
+            if include_attn:
+                branch_dims.append(attn_dim)
+            if include_stu:
+                branch_dims.append(stu_dim)
+            if include_mamba:
+                branch_dims.append(mamba_dim)
+            self.branch_gates = nnx.List([
+                Dense(config.d_model, bd, use_bias=False, rngs=rngs) for bd in branch_dims
+            ])
         else:
             self.branch_gates = None
 
@@ -248,18 +237,7 @@ class MixedBlock(nnx.Module):
             for i in range(len(branches)):
                 gate = jax.nn.silu(self.branch_gates[i](h))
                 branches[i] = branches[i] * gate
-        if self.use_multi_head:
-            mixed = jnp.concatenate(branches, axis=-1)
-        else:
-            weights = []
-            if self.attn is not None:
-                weights.append(self.config.attn_ratio)
-            if self.stu is not None:
-                weights.append(self.config.stu_ratio)
-            if self.mamba is not None:
-                weights.append(self.config.mamba_ratio)
-            total_weight = sum(weights)
-            mixed = sum(branch * (weight / total_weight) for branch, weight in zip(branches, weights))
+        mixed = jnp.concatenate(branches, axis=-1)
         if self.layer_scale_1 is not None:
             mixed = self.layer_scale_1(mixed)
         if self.drop_path_rate > 0.0:
