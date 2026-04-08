@@ -19,8 +19,6 @@ model:
   block_type: attn_mamba
   attn_ratio: 6.0
   mamba_ratio: 6.0
-  attn_heads: 6
-  mamba_heads: 6
   rope: true
   alibi: false
   attention_dropout: 0.0

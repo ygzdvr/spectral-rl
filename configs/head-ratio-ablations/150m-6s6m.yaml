@@ -19,8 +19,6 @@ model:
   block_type: stu_mamba
   stu_ratio: 6.0
   mamba_ratio: 6.0
-  stu_heads: 6
-  mamba_heads: 6
   rope: true
   alibi: false
   attention_dropout: 0.0

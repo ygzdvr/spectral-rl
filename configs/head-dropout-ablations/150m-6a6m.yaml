@@ -28,8 +28,6 @@ model:
   rms_norm_eps: 1.0e-06
   use_bias: false
   head_dropout: 0.1
-  attn_heads: 6
-  mamba_heads: 6
 
 optimizer:
   optimizer_type: adamw

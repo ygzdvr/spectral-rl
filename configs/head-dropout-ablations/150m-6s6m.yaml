@@ -31,8 +31,6 @@ model:
   stu_use_hankel_L: false
   stu_use_approx: true
   head_dropout: 0.1
-  stu_heads: 6
-  mamba_heads: 6
 
 optimizer:
   optimizer_type: adamw

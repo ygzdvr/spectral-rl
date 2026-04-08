@@ -35,8 +35,6 @@ model:
   moe_top_k: 2
   moe_aux_loss_coeff: 0.01
   head_gating: true
-  attn_heads: 6
-  stu_heads: 6
 
 optimizer:
   optimizer_type: adamw
