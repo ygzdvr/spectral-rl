@@ -23,7 +23,7 @@ class MultiHeadAttention(nnx.Module):
         self.q_proj = Dense(config.d_model, self.branch_dim, use_bias=config.use_bias, rngs=rngs)
         self.k_proj = Dense(config.d_model, self.branch_dim, use_bias=config.use_bias, rngs=rngs)
         self.v_proj = Dense(config.d_model, self.branch_dim, use_bias=config.use_bias, rngs=rngs)
-        self.out_proj = Dense(self.branch_dim, config.d_model, use_bias=config.use_bias, rngs=rngs)
+        self.out_proj = Dense(self.branch_dim, self.branch_dim, use_bias=config.use_bias, rngs=rngs)
         self.qk_norm = config.qk_norm
         if config.qk_norm:
             self.q_norm = RMSNorm(self.head_dim, eps=config.rms_norm_eps)

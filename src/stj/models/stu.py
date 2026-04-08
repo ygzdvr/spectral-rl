@@ -84,7 +84,7 @@ class STUMixer(nnx.Module):
                 )
                 / math.sqrt(self.branch_dim)
             )
-        self.out_proj = Dense(self.branch_dim, config.d_model, use_bias=config.use_bias, rngs=rngs)
+        self.out_proj = Dense(self.branch_dim, self.branch_dim, use_bias=config.use_bias, rngs=rngs)
 
     def __call__(self, x: jax.Array) -> jax.Array:
         seq_len = x.shape[1]
