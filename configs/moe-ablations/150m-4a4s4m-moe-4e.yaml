@@ -20,6 +20,9 @@ model:
   attn_ratio: 4.0
   stu_ratio: 4.0
   mamba_ratio: 4.0
+  attn_heads: 4
+  stu_heads: 4
+  mamba_heads: 4
   rope: true
   alibi: false
   sliding_window: null

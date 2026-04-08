@@ -19,6 +19,8 @@ model:
   block_type: attn_stu
   attn_ratio: 6.0
   stu_ratio: 6.0
+  attn_heads: 6
+  stu_heads: 6
   rope: true
   alibi: false
   attention_dropout: 0.0

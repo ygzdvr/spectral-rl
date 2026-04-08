@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 import jax
+import jax.numpy as jnp
 from flax import nnx
 
 from stj.config import BlockType, ModelConfig
@@ -14,10 +15,10 @@ from .moe import make_ff_or_moe
 from .stu import STUMixer
 
 
-def _make_mamba_mixer(config: ModelConfig, *, rngs: nnx.Rngs) -> nnx.Module:
+def _make_mamba_mixer(config: ModelConfig, *, rngs: nnx.Rngs, branch_dim: int | None = None) -> nnx.Module:
     if config.mamba_version == 2:
-        return Mamba2Mixer(config, rngs=rngs)
-    return MambaMixer(config, rngs=rngs)
+        return Mamba2Mixer(config, rngs=rngs, branch_dim=branch_dim)
+    return MambaMixer(config, rngs=rngs, branch_dim=branch_dim)
 
 
 class ResidualBlock(nnx.Module):
@@ -43,7 +44,7 @@ class ResidualBlock(nnx.Module):
         deterministic: bool = True,
         dropout_key: Optional[jax.Array] = None,
     ) -> jax.Array:
-        k1, k2 = (jax.random.split(dropout_key, 2) if dropout_key is not None else (None, None))
+        k1, k2, k_attn = (jax.random.split(dropout_key, 3) if dropout_key is not None else (None, None, None))
         h = self.norm1(x)
         if isinstance(self.mixer, MultiHeadAttention):
             h = self.mixer(
@@ -53,6 +54,8 @@ class ResidualBlock(nnx.Module):
                 attention_mask=attention_mask,
                 attention_bias=attention_bias,
                 document_ids=document_ids,
+                deterministic=deterministic,
+                dropout_key=k_attn,
             )
         else:
             h = self.mixer(h)
@@ -140,9 +143,38 @@ class MixedBlock(nnx.Module):
         self.include_mamba = include_mamba
         self.norm1 = RMSNorm(config.d_model, eps=config.rms_norm_eps)
         self.norm2 = RMSNorm(config.d_model, eps=config.rms_norm_eps)
-        self.attn = MultiHeadAttention(config, rngs=rngs) if include_attn else None
-        self.stu = STUMixer(config, rngs=rngs) if include_stu else None
-        self.mamba = _make_mamba_mixer(config, rngs=rngs) if include_mamba else None
+
+        use_true_heads = (config.attn_heads + config.stu_heads + config.mamba_heads) > 0
+        self.use_true_heads = use_true_heads
+
+        if use_true_heads:
+            head_dim = config.d_model // config.n_heads
+            # Validate: active heads must sum to n_heads
+            active_heads = 0
+            if include_attn:
+                active_heads += config.attn_heads
+            if include_stu:
+                active_heads += config.stu_heads
+            if include_mamba:
+                active_heads += config.mamba_heads
+            if active_heads != config.n_heads:
+                raise ValueError(
+                    f"Active head counts must sum to n_heads={config.n_heads}, "
+                    f"got {active_heads} (attn={config.attn_heads if include_attn else 0}, "
+                    f"stu={config.stu_heads if include_stu else 0}, "
+                    f"mamba={config.mamba_heads if include_mamba else 0})"
+                )
+            attn_dim = config.attn_heads * head_dim if include_attn else 0
+            stu_dim = config.stu_heads * head_dim if include_stu else 0
+            mamba_dim = config.mamba_heads * head_dim if include_mamba else 0
+            self.attn = MultiHeadAttention(config, rngs=rngs, branch_dim=attn_dim) if include_attn else None
+            self.stu = STUMixer(config, rngs=rngs, branch_dim=stu_dim) if include_stu else None
+            self.mamba = _make_mamba_mixer(config, rngs=rngs, branch_dim=mamba_dim) if include_mamba else None
+        else:
+            self.attn = MultiHeadAttention(config, rngs=rngs) if include_attn else None
+            self.stu = STUMixer(config, rngs=rngs) if include_stu else None
+            self.mamba = _make_mamba_mixer(config, rngs=rngs) if include_mamba else None
+
         self.ff = make_ff_or_moe(config, rngs=rngs)
         self.layer_scale_1 = LayerScale(config.d_model, config.layer_scale_init) if config.layer_scale else None
         self.layer_scale_2 = LayerScale(config.d_model, config.layer_scale_init) if config.layer_scale else None
@@ -160,10 +192,9 @@ class MixedBlock(nnx.Module):
         deterministic: bool = True,
         dropout_key: Optional[jax.Array] = None,
     ) -> jax.Array:
-        k1, k2 = (jax.random.split(dropout_key, 2) if dropout_key is not None else (None, None))
+        k1, k2, k_attn = (jax.random.split(dropout_key, 3) if dropout_key is not None else (None, None, None))
         h = self.norm1(x)
         branches = []
-        weights = []
         if self.attn is not None:
             branches.append(
                 self.attn(
@@ -173,17 +204,26 @@ class MixedBlock(nnx.Module):
                     attention_mask=attention_mask,
                     attention_bias=attention_bias,
                     document_ids=document_ids,
+                    deterministic=deterministic,
+                    dropout_key=k_attn,
                 )
             )
-            weights.append(self.config.attn_ratio)
         if self.stu is not None:
             branches.append(self.stu(h))
-            weights.append(self.config.stu_ratio)
         if self.mamba is not None:
             branches.append(self.mamba(h))
-            weights.append(self.config.mamba_ratio)
-        total_weight = sum(weights)
-        mixed = sum(branch * (weight / total_weight) for branch, weight in zip(branches, weights))
+        if self.use_true_heads:
+            mixed = jnp.concatenate(branches, axis=-1)
+        else:
+            weights = []
+            if self.attn is not None:
+                weights.append(self.config.attn_ratio)
+            if self.stu is not None:
+                weights.append(self.config.stu_ratio)
+            if self.mamba is not None:
+                weights.append(self.config.mamba_ratio)
+            total_weight = sum(weights)
+            mixed = sum(branch * (weight / total_weight) for branch, weight in zip(branches, weights))
         if self.layer_scale_1 is not None:
             mixed = self.layer_scale_1(mixed)
         if self.drop_path_rate > 0.0:
