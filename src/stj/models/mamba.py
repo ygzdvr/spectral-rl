@@ -233,7 +233,7 @@ class MambaMixer(nnx.Module):
 
         # -- projections -----------------------------------------------------
         self.in_proj = Dense(d, 2 * self.d_inner, use_bias=config.use_bias, rngs=rngs)
-        self.out_proj = Dense(self.d_inner, self.branch_dim, use_bias=config.use_bias, rngs=rngs)
+        self.out_proj = Dense(self.d_inner, config.d_model, use_bias=config.use_bias, rngs=rngs)
 
         # x -> (dt, B, C)  (no bias, matching the reference)
         self.x_proj = Dense(
@@ -380,7 +380,7 @@ class Mamba2Mixer(nnx.Module):
         conv_dim = self.d_inner + 2 * self.ngroups * self.d_state
         d_in_proj = self.d_inner + conv_dim + self.nheads
         self.in_proj = Dense(d, d_in_proj, use_bias=config.use_bias, rngs=rngs)
-        self.out_proj = Dense(self.d_inner, self.branch_dim, use_bias=config.use_bias, rngs=rngs)
+        self.out_proj = Dense(self.d_inner, config.d_model, use_bias=config.use_bias, rngs=rngs)
 
         # -- depthwise causal conv1d on xBC ----------------------------------
         k = rngs.params()

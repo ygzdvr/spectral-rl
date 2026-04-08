@@ -126,26 +126,25 @@ def test_true_heads_mixed_block_forward():
     assert output["logits"].shape == (2, 8, cfg.vocab_size)
 
 
-def test_true_heads_validation_error():
-    """Heads must sum to n_heads."""
+def test_multi_head_different_counts():
+    """Branches can have different head counts."""
     cfg = ModelConfig(
+        vocab_size=64,
         d_model=32,
+        n_layers=2,
         n_heads=4,
         max_sequence_length=8,
+        block_type=BlockType.attn_stu_mamba,
         attn_heads=2,
         stu_heads=1,
-        mamba_heads=2,  # sum = 5 != 4
+        mamba_heads=2,
         stu_num_eigh=4,
         mamba_expand=2,
     )
-    with pytest.raises(ValueError, match="Active head counts must sum to n_heads"):
-        MixedBlock(
-            cfg,
-            include_attn=True,
-            include_stu=True,
-            include_mamba=True,
-            rngs=nnx.Rngs(0),
-        )
+    model = OLMoJax(cfg, rngs=nnx.Rngs(0))
+    input_ids = jnp.arange(16, dtype=jnp.int32).reshape(2, 8) % cfg.vocab_size
+    output = model(input_ids, deterministic=True)
+    assert output["logits"].shape == (2, 8, cfg.vocab_size)
 
 
 def test_old_mode_still_works():
@@ -178,12 +177,12 @@ def test_attention_branch_dim_projections():
     assert attn.n_branch_heads == 2
     assert attn.head_dim == 8
     assert attn.q_proj.kernel.shape == (32, 16)
-    assert attn.out_proj.kernel.shape == (16, 16)
+    assert attn.out_proj.kernel.shape == (16, 32)  # projects back to d_model
 
     x = jax.random.normal(jax.random.key(0), (2, 8, 32))
     bias = _make_bias(8, 4)
     y = attn(x, attention_bias_base=bias)
-    assert y.shape == (2, 8, 16)
+    assert y.shape == (2, 8, 32)  # output is d_model, not branch_dim
 
 
 def test_true_heads_attn_stu_only():
