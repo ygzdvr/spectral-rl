@@ -10,6 +10,12 @@ from stj.train.optim import _build_mask
 
 
 def _run_forward(block_type: BlockType, layer_block_types: list[BlockType] | None = None):
+    # For mixed block types, set ratios that sum to n_heads=4
+    kwargs = {}
+    if block_type in (BlockType.attn_stu_mamba,):
+        kwargs.update(attn_ratio=2.0, stu_ratio=1.0, mamba_ratio=1.0)
+    elif block_type in (BlockType.attn_stu, BlockType.attn_mamba, BlockType.stu_mamba):
+        kwargs.update(attn_ratio=2.0, stu_ratio=2.0, mamba_ratio=2.0)
     cfg = ModelConfig(
         vocab_size=64,
         d_model=32,
@@ -20,6 +26,7 @@ def _run_forward(block_type: BlockType, layer_block_types: list[BlockType] | Non
         layer_block_types=layer_block_types or [],
         stu_num_eigh=4,
         mamba_expand=2,
+        **kwargs,
     )
     model = OLMoJax(cfg, rngs=nnx.Rngs(0))
     input_ids = jnp.arange(16, dtype=jnp.int32).reshape(2, 8) % cfg.vocab_size
@@ -136,6 +143,9 @@ def test_forward_multihead_moe():
         n_heads=4,
         max_sequence_length=8,
         block_type=BlockType.attn_stu_mamba,
+        attn_ratio=2.0,
+        stu_ratio=1.0,
+        mamba_ratio=1.0,
         stu_num_eigh=4,
         mamba_expand=2,
         moe_num_experts=4,

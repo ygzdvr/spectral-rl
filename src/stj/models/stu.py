@@ -57,29 +57,34 @@ def fft_convolve_basis(x: jax.Array, phi: jax.Array) -> jax.Array:
 
 
 class STUMixer(nnx.Module):
-    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs):
+    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs, branch_dim: int | None = None):
         self.config = config
+        self._use_branch = branch_dim is not None
+        self.branch_dim = branch_dim if branch_dim is not None else config.d_model
         self.phi = get_spectral_filters(
             config.max_sequence_length,
             config.stu_num_eigh,
             use_hankel_L=config.stu_use_hankel_L,
         )
         if config.stu_use_approx:
-            self.input_proj = Dense(config.d_model, config.d_model, use_bias=False, rngs=rngs)
+            self.input_proj = Dense(config.d_model, self.branch_dim, use_bias=False, rngs=rngs)
             self.filter_proj = nnx.Param(
-                jax.random.normal(rngs.params(), (config.stu_num_eigh, config.d_model)) / math.sqrt(config.d_model)
+                jax.random.normal(rngs.params(), (config.stu_num_eigh, self.branch_dim)) / math.sqrt(self.branch_dim)
             )
             self.full_mix = None
         else:
-            self.input_proj = None
+            if self._use_branch:
+                self.input_proj = Dense(config.d_model, self.branch_dim, use_bias=False, rngs=rngs)
+            else:
+                self.input_proj = None
             self.filter_proj = None
             self.full_mix = nnx.Param(
                 jax.random.normal(
-                    rngs.params(), (config.stu_num_eigh, config.d_model, config.d_model)
+                    rngs.params(), (config.stu_num_eigh, self.branch_dim, self.branch_dim)
                 )
-                / math.sqrt(config.d_model)
+                / math.sqrt(self.branch_dim)
             )
-        self.out_proj = Dense(config.d_model, config.d_model, use_bias=config.use_bias, rngs=rngs)
+        self.out_proj = Dense(self.branch_dim, self.branch_dim, use_bias=config.use_bias, rngs=rngs)
 
     def __call__(self, x: jax.Array) -> jax.Array:
         seq_len = x.shape[1]
@@ -89,7 +94,8 @@ class STUMixer(nnx.Module):
             filters = jnp.einsum("tk,kd->td", phi, self.filter_proj)
             mixed = fft_convolve(inputs, filters)
         else:
-            basis = fft_convolve_basis(x, phi)
+            inputs = self.input_proj(x) if self.input_proj is not None else x
+            basis = fft_convolve_basis(inputs, phi)
             mixed = jnp.einsum("btkc,kco->bto", basis, self.full_mix)
         return self.out_proj(mixed.astype(x.dtype))
 

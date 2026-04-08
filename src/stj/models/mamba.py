@@ -222,17 +222,18 @@ class MambaMixer(nnx.Module):
     * Output projection
     """
 
-    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs):
+    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs, branch_dim: int | None = None):
         self.config = config
         d = config.d_model
-        self.d_inner = d * config.mamba_expand
+        self.branch_dim = branch_dim if branch_dim is not None else d
+        self.d_inner = self.branch_dim * config.mamba_expand
         self.d_state = config.mamba_d_state
         self.d_conv = config.mamba_d_conv
-        self.dt_rank = math.ceil(d / 16)
+        self.dt_rank = math.ceil(self.branch_dim / 16)
 
         # -- projections -----------------------------------------------------
         self.in_proj = Dense(d, 2 * self.d_inner, use_bias=config.use_bias, rngs=rngs)
-        self.out_proj = Dense(self.d_inner, d, use_bias=config.use_bias, rngs=rngs)
+        self.out_proj = Dense(self.d_inner, self.branch_dim, use_bias=config.use_bias, rngs=rngs)
 
         # x -> (dt, B, C)  (no bias, matching the reference)
         self.x_proj = Dense(
@@ -355,10 +356,11 @@ class Mamba2Mixer(nnx.Module):
     * Output projection
     """
 
-    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs):
+    def __init__(self, config: ModelConfig, *, rngs: nnx.Rngs, branch_dim: int | None = None):
         self.config = config
         d = config.d_model
-        self.d_inner = d * config.mamba_expand
+        self.branch_dim = branch_dim if branch_dim is not None else d
+        self.d_inner = self.branch_dim * config.mamba_expand
         self.d_state = config.mamba_d_state
         self.d_conv = config.mamba_d_conv
         self.headdim = config.mamba_headdim
@@ -378,7 +380,7 @@ class Mamba2Mixer(nnx.Module):
         conv_dim = self.d_inner + 2 * self.ngroups * self.d_state
         d_in_proj = self.d_inner + conv_dim + self.nheads
         self.in_proj = Dense(d, d_in_proj, use_bias=config.use_bias, rngs=rngs)
-        self.out_proj = Dense(self.d_inner, d, use_bias=config.use_bias, rngs=rngs)
+        self.out_proj = Dense(self.d_inner, self.branch_dim, use_bias=config.use_bias, rngs=rngs)
 
         # -- depthwise causal conv1d on xBC ----------------------------------
         k = rngs.params()

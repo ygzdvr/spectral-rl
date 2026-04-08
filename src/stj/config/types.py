@@ -108,6 +108,9 @@ class ModelConfig(BaseConfig):
     attn_ratio: float = 1.0
     stu_ratio: float = 1.0
     mamba_ratio: float = 1.0
+    attn_heads: int = 0
+    stu_heads: int = 0
+    mamba_heads: int = 0
     rope: bool = True
     alibi: bool = False
     sliding_window: Optional[int] = None
@@ -139,6 +142,8 @@ class ModelConfig(BaseConfig):
     rope_theta: float = 10000.0
     num_register_tokens: int = 0
     register_rope_theta: float = 100.0
+    head_dropout: float = 0.0
+    head_gating: bool = False
 
     def resolved_block_types(self) -> list[BlockType]:
         if not self.layer_block_types:

@@ -1145,6 +1145,8 @@ model:
   alibi: false
   attention_dropout: 0.0
   attn_ratio: 6.0
+  attn_heads: 6
+  mamba_heads: 6
   block_type: attn_mamba
   d_model: 1308
   embedding_dropout: 0.0

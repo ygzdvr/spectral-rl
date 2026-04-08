@@ -1,0 +1,74 @@
+run_name: 150m-hd-12a
+seed: 6198
+compute_dtype: bf16
+param_dtype: fp32
+optimizer_dtype: fp32
+remat: none
+max_steps: 14300
+log_every: 1
+z_loss_multiplier: 0.0
+
+model:
+  vocab_size: 50304
+  d_model: 768
+  n_layers: 5
+  n_heads: 12
+  max_sequence_length: 2048
+  mlp_ratio: 8.0
+  activation: swiglu
+  block_type: attn
+  rope: true
+  alibi: false
+  attention_dropout: 0.0
+  residual_dropout: 0.0
+  embedding_dropout: 0.0
+  tie_embeddings: false
+  rms_norm_eps: 1.0e-06
+  use_bias: false
+  head_dropout: 0.1
+
+optimizer:
+  optimizer_type: adamw
+  learning_rate: 6.0e-04
+  weight_decay: 0.1
+  beta1: 0.9
+  beta2: 0.95
+  eps: 1.0e-08
+  max_grad_norm: 1.0
+  max_grad_norm_ratio: null
+  decay_norm_and_bias: true
+  decay_embeddings: true
+
+scheduler:
+  scheduler_type: cosine
+  warmup_steps: 2000
+  min_lr_ratio: 0.1
+
+data:
+  train_paths:
+    - /scratch/gpfs/EHAZAN/tharuntk/OLMo-data/preprocessed/olmo-mix/v1_6-decontaminated/wiki/gpt-neox-olmo-dolma-v1_5/part-0-00000.npy
+    - /scratch/gpfs/EHAZAN/tharuntk/OLMo-data/preprocessed/olmo-mix/v1_6-decontaminated/wiki/gpt-neox-olmo-dolma-v1_5/part-1-00000.npy
+  eval_paths:
+    - /scratch/gpfs/EHAZAN/tharuntk/OLMo-data/eval-data/perplexity/v3_small_gptneox20b/dolma_wiki/val/part-0-00000.npy
+    - /scratch/gpfs/EHAZAN/tharuntk/OLMo-data/eval-data/perplexity/v3_small_gptneox20b/wikitext_103/val/part-0-00000.npy
+  global_batch_size: 1024
+  microbatch_size: 4
+  shuffle: true
+  seed: 6198
+  memmap_dtype: uint16
+  save_data_indices: true
+
+checkpoint:
+  save_dir: /scratch/gpfs/EHAZAN/kg4280/OLMo-data/checkpoints/head-dropout-ablations/150m-hd-12a
+  save_every: 2000
+  keep_last: 3
+
+eval:
+  eval_every: 2000
+  max_batches: -1
+
+wandb:
+  enabled: true
+  project: head-dropout-ablations
+  entity: kg4280-princeton-university
+  tags: [head-dropout-150m]
