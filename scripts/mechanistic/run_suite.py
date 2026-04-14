@@ -17,7 +17,8 @@ TASKS = [
 ]
 MIXERS = [
     "attn", "stu", "mamba", "attn_stu", "attn_mamba", "stu_mamba", "attn_stu_mamba",
-    "alt_attn_stu", "alt_attn_mamba", "alt_stu_mamba", "alt_attn_stu_mamba",
+    "stu_sandwich", "alt_attn_stu", "alt_attn_mamba", "alt_stu_mamba", "alt_attn_stu_mamba",
+    "alt_attn_stu_sandwich",
 ]
 
 

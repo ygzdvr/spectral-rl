@@ -3,7 +3,7 @@ seed: 6198
 compute_dtype: bf16
 param_dtype: fp32
 optimizer_dtype: fp32
-remat: none
+remat: full
 max_steps: 14300
 log_every: 1
 z_loss_multiplier: 0.0
@@ -61,7 +61,7 @@ data:
   save_data_indices: true
 
 checkpoint:
-  save_dir: /scratch/gpfs/EHAZAN/kg4280/OLMo-data/checkpoints/head-gating-ablations/150m-hg-6a6m
+  save_dir: /scratch/gpfs/EHAZAN/tharuntk/checkpoints/head-gating-ablations/150m-hg-6a6m
   save_every: 2000
   keep_last: 3
 

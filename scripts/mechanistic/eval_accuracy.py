@@ -248,12 +248,48 @@ def accuracy_selective_parity(records: np.ndarray, preds: np.ndarray, seq_len: i
     }
 
 
+def accuracy_counting(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the count answer position."""
+    body_len = seq_len // 2
+    sep_pos = body_len + 1
+    # Label at sep_pos+1 is records[sep_pos+2] = count token
+    target = records[:, sep_pos + 2].astype(np.int32)
+    pred_at = preds[:, sep_pos + 1]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "counting"}
+
+
+def accuracy_parity(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the parity answer position."""
+    body_len = seq_len // 2
+    sep_pos = body_len + 1
+    # Label at sep_pos+1 is records[sep_pos+2] = parity token
+    target = records[:, sep_pos + 2].astype(np.int32)
+    pred_at = preds[:, sep_pos + 1]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "parity"}
+
+
+def accuracy_state_tracking(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the final state prediction position."""
+    body_len = seq_len - 4
+    query_pos = body_len + 1
+    # Label at query_pos is records[query_pos+1] = final_state token
+    target = records[:, query_pos + 1].astype(np.int32)
+    pred_at = preds[:, query_pos]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "state_tracking"}
+
+
 ACCURACY_FNS = {
     "copy": accuracy_copy,
     "induction": accuracy_induction,
     "associative": accuracy_associative,
     "selective_copy": accuracy_selective_copy,
     "needle": accuracy_needle,
+    "counting": accuracy_counting,
+    "parity": accuracy_parity,
+    "state_tracking": accuracy_state_tracking,
     "copy_count": accuracy_copy_count,
     "state_retrieve": accuracy_state_retrieve,
     "selective_parity": accuracy_selective_parity,

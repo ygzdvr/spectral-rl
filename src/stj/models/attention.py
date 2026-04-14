@@ -48,15 +48,20 @@ class MultiHeadAttention(nnx.Module):
         dropout_key: Optional[jax.Array] = None,
     ) -> jax.Array:
         bsz, seq_len, _ = x.shape
-        q = self.q_proj(x).reshape(bsz, seq_len, self.n_branch_heads, self.head_dim).transpose(0, 2, 1, 3)
-        k = self.k_proj(x).reshape(bsz, seq_len, self.n_branch_heads, self.head_dim).transpose(0, 2, 1, 3)
-        v = self.v_proj(x).reshape(bsz, seq_len, self.n_branch_heads, self.head_dim).transpose(0, 2, 1, 3)
+        # q/k/v in (B, T, N, H) layout for jax.nn.dot_product_attention
+        q = self.q_proj(x).reshape(bsz, seq_len, self.n_branch_heads, self.head_dim)
+        k = self.k_proj(x).reshape(bsz, seq_len, self.n_branch_heads, self.head_dim)
+        v = self.v_proj(x).reshape(bsz, seq_len, self.n_branch_heads, self.head_dim)
         if self.qk_norm:
             q = self.q_norm(q)
             k = self.k_norm(k)
         if self.config.rope:
-            q, k = apply_rope(q, k, rope_cache=rope_cache)
-        logits = jnp.einsum("bhqd,bhkd->bhqk", q, k) / math.sqrt(self.head_dim)
+            # apply_rope expects (B, N, T, H), transpose in and out
+            q_t = q.transpose(0, 2, 1, 3)
+            k_t = k.transpose(0, 2, 1, 3)
+            q_t, k_t = apply_rope(q_t, k_t, rope_cache=rope_cache)
+            q = q_t.transpose(0, 2, 1, 3)
+            k = k_t.transpose(0, 2, 1, 3)
         if attention_bias_base is None:
             raise ValueError("attention_bias_base must be provided")
         bias = attention_bias_from_inputs(
@@ -64,22 +69,20 @@ class MultiHeadAttention(nnx.Module):
             attention_mask=attention_mask,
             attention_bias=attention_bias,
             document_ids=document_ids,
-            dtype=logits.dtype,
+            dtype=q.dtype,
         )
-        weights = jax.nn.softmax(logits + bias, axis=-1)
-        output = jnp.einsum("bhqk,bhkd->bhqd", weights, v)
+        output = jax.nn.dot_product_attention(q, k, v, bias=bias)
         # Head dropout: drop entire attention heads stochastically
         if self.config.head_dropout > 0.0 and not deterministic:
             if dropout_key is None:
                 raise ValueError("head_dropout requires a PRNG key when deterministic=False")
             keep_prob = 1.0 - self.config.head_dropout
-            head_mask = jax.random.bernoulli(dropout_key, keep_prob, shape=(bsz, self.n_branch_heads, 1, 1))
+            head_mask = jax.random.bernoulli(dropout_key, keep_prob, shape=(bsz, 1, self.n_branch_heads, 1))
             output = jnp.where(head_mask, output / keep_prob, 0.0)
         # Head gating: per-head learned gating with SiLU
         if self.config.head_gating:
-            # Use the input x reshaped into heads as the gate input
-            x_heads = x.reshape(bsz, seq_len, self.n_branch_heads, self.head_dim).transpose(0, 2, 1, 3)
-            gate = jax.nn.silu(jnp.einsum("bhsd,hde->bhse", x_heads, self.W_gate))
+            x_heads = x.reshape(bsz, seq_len, self.n_branch_heads, self.head_dim)
+            gate = jax.nn.silu(jnp.einsum("bshe,hef->bshf", x_heads, self.W_gate))
             output = output * gate
-        output = output.transpose(0, 2, 1, 3).reshape(bsz, seq_len, self.branch_dim)
+        output = output.reshape(bsz, seq_len, self.branch_dim)
         return self.out_proj(output)

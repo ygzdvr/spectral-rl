@@ -54,6 +54,12 @@ MIXERS = {
         "stu_ratio": 4.0,
         "mamba_ratio": 4.0,
     },
+    "stu_sandwich": {
+        "block_type": "stu_sandwich",
+        "attn_ratio": None,
+        "stu_ratio": None,
+        "mamba_ratio": None,
+    },
 }
 
 # Alternating-layer variants: each layer uses a single block type, cycling through
@@ -63,6 +69,7 @@ ALTERNATING_MIXERS = {
     "alt_attn_mamba": ["attn", "mamba"],
     "alt_stu_mamba": ["stu", "mamba"],
     "alt_attn_stu_mamba": ["attn", "stu", "mamba"],
+    "alt_attn_stu_sandwich": ["attn", "stu_sandwich"],
 }
 
 # Hand-tuned from parameter-count sweeps to keep all variants near the same budget.
@@ -90,6 +97,8 @@ PARAM_MATCHED_SCALES = {
         "alt_attn_mamba": {"d_model": 112, "n_layers": 6, "n_heads": 4, "stu_num_eigh": 16, "mamba_d_state": 64},
         "alt_stu_mamba": {"d_model": 116, "n_layers": 6, "n_heads": 4, "stu_num_eigh": 16, "mamba_d_state": 64},
         "alt_attn_stu_mamba": {"d_model": 120, "n_layers": 6, "n_heads": 4, "stu_num_eigh": 16, "mamba_d_state": 64},
+        "stu_sandwich": {"d_model": 106, "n_layers": 6, "n_heads": 4, "stu_num_eigh": 16, "mamba_d_state": 64},
+        "alt_attn_stu_sandwich": {"d_model": 116, "n_layers": 6, "n_heads": 4, "stu_num_eigh": 16, "mamba_d_state": 64},
     },
     "large": {
         "attn": {"d_model": 192, "n_layers": 8, "n_heads": 8, "stu_num_eigh": 16, "mamba_d_state": 64},
