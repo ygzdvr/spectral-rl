@@ -77,6 +77,9 @@ class BlockType(StrEnum):
     attn_mamba = "attn_mamba"
     stu_mamba = "stu_mamba"
     attn_stu_mamba = "attn_stu_mamba"
+    mlp_only = "mlp_only"
+    rnn = "rnn"
+    lstm = "lstm"
 
 
 class OptimizerType(StrEnum):

@@ -7,3 +7,4 @@ exports/
 wandb/
 *.egg-info/
 .claude/worktrees/
+core.*

@@ -281,6 +281,236 @@ def accuracy_state_tracking(records: np.ndarray, preds: np.ndarray, seq_len: int
     return {"token_accuracy": float(correct.mean()), "region": "state_tracking"}
 
 
+def accuracy_pattern_completion(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy on the pattern continuation region (after SEP)."""
+    body_len = seq_len // 2
+    sep_pos = 1 + body_len
+    correct_tokens = 0
+    total_tokens = 0
+    correct_seqs = 0
+
+    for i in range(records.shape[0]):
+        row = records[i]
+        # Find target tokens after SEP
+        targets = []
+        for j in range(sep_pos + 1, len(row)):
+            if row[j] == PAD:
+                break
+            targets.append(int(row[j]))
+        if not targets:
+            continue
+        seq_ok = True
+        for k, t in enumerate(targets):
+            pred_pos = sep_pos + k
+            if pred_pos < preds.shape[1]:
+                if preds[i, pred_pos] == t:
+                    correct_tokens += 1
+                else:
+                    seq_ok = False
+            total_tokens += 1
+        if seq_ok:
+            correct_seqs += 1
+
+    n = records.shape[0]
+    return {
+        "seq_accuracy": correct_seqs / n if n > 0 else 0.0,
+        "token_accuracy": correct_tokens / total_tokens if total_tokens > 0 else 0.0,
+        "region": "pattern_completion",
+    }
+
+
+def accuracy_mode(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the mode answer position."""
+    body_len = seq_len // 2
+    sep_pos = body_len + 1
+    target = records[:, sep_pos + 1].astype(np.int32)
+    pred_at = preds[:, sep_pos]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "mode"}
+
+
+def accuracy_sort(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy on the sorted output region (after SEP)."""
+    k = seq_len // 3
+    target = records[:, k + 2: 2 * k + 2].astype(np.int32)
+    pred_region = preds[:, k + 1: 2 * k + 1]
+    correct = (pred_region == target)
+    per_seq = correct.all(axis=1).mean()
+    per_token = correct.mean()
+    return {"seq_accuracy": float(per_seq), "token_accuracy": float(per_token), "region": "sort"}
+
+
+def accuracy_reverse_copy(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy on the reverse copy region (after SEP)."""
+    k = seq_len // 3
+    target = records[:, k + 2: 2 * k + 2].astype(np.int32)
+    pred_region = preds[:, k + 1: 2 * k + 1]
+    correct = (pred_region == target)
+    per_seq = correct.all(axis=1).mean()
+    per_token = correct.mean()
+    return {"seq_accuracy": float(per_seq), "token_accuracy": float(per_token), "region": "reverse_copy"}
+
+
+def accuracy_short_associative(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the query answer position (6-pair version)."""
+    n_pairs = 6
+    sep_pos = 1 + 2 * n_pairs
+    target = records[:, sep_pos + 2].astype(np.int32)
+    pred_at = preds[:, sep_pos + 1]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "short_associative"}
+
+
+def accuracy_compress(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy on the deduplicated output region (after SEP)."""
+    body_len = seq_len // 3
+    sep_pos = body_len + 1
+    correct_tokens = 0
+    total_tokens = 0
+    correct_seqs = 0
+
+    for i in range(records.shape[0]):
+        row = records[i]
+        # Find target tokens after SEP (non-PAD)
+        targets = []
+        for j in range(sep_pos + 1, len(row)):
+            if row[j] == PAD:
+                break
+            targets.append(int(row[j]))
+        if not targets:
+            continue
+        seq_ok = True
+        for k, t in enumerate(targets):
+            pred_pos = sep_pos + k  # pred at pos p predicts record[p+1]
+            if pred_pos < preds.shape[1]:
+                if preds[i, pred_pos] == t:
+                    correct_tokens += 1
+                else:
+                    seq_ok = False
+            total_tokens += 1
+        if seq_ok:
+            correct_seqs += 1
+
+    n = records.shape[0]
+    return {
+        "seq_accuracy": correct_seqs / n if n > 0 else 0.0,
+        "token_accuracy": correct_tokens / total_tokens if total_tokens > 0 else 0.0,
+        "region": "compress",
+    }
+
+
+def accuracy_interleave(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy on the de-interleaved output region (after SEP)."""
+    k = seq_len // 5
+    sep_pos = 1 + 2 * k
+    # Output is 2k tokens: records[:, sep_pos+1 : sep_pos+1+2k]
+    # preds[:, sep_pos : sep_pos+2k] should match records[:, sep_pos+1 : sep_pos+1+2k]
+    target = records[:, sep_pos + 1 : sep_pos + 1 + 2 * k].astype(np.int32)
+    pred_region = preds[:, sep_pos : sep_pos + 2 * k]
+    correct = (pred_region == target)
+    per_seq = correct.all(axis=1).mean()
+    per_token = correct.mean()
+    return {"seq_accuracy": float(per_seq), "token_accuracy": float(per_token), "region": "interleave"}
+
+
+def accuracy_multi_induction(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the multi-induction target position (after A B, predict C)."""
+    pos2 = 3 * seq_len // 4
+    # preds[:, pos2+1] should predict records[:, pos2+2] = C
+    target = records[:, pos2 + 2].astype(np.int32)
+    pred_at = preds[:, pos2 + 1]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "multi_induction"}
+
+
+def accuracy_longest_run(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the longest-run answer position."""
+    body_len = seq_len // 2
+    sep_pos = body_len + 1
+    # Answer at sep_pos+1, predicted at sep_pos
+    target = records[:, sep_pos + 1].astype(np.int32)
+    pred_at = preds[:, sep_pos]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "longest_run"}
+
+
+def accuracy_noisy_copy(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the answer position (after QUERY) — predict the original uncorrupted token."""
+    k = seq_len // 4
+    query_pos = 2 * k + 2
+    # Label at query_pos is records[query_pos+1] = original token
+    target = records[:, query_pos + 1].astype(np.int32)
+    pred_at = preds[:, query_pos]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "noisy_copy"}
+
+
+def accuracy_threshold(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the threshold answer position."""
+    body_len = seq_len // 2
+    sep_pos = body_len + 1
+    # Label at sep_pos+1 is records[sep_pos+2] = answer token
+    target = records[:, sep_pos + 2].astype(np.int32)
+    pred_at = preds[:, sep_pos + 1]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "threshold"}
+
+
+def accuracy_skip_induction(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the skip-induction target position (after A Y, predict B)."""
+    pos2 = 3 * seq_len // 4
+    # preds[:, pos2+1] should predict records[:, pos2+2] = B
+    target = records[:, pos2 + 2].astype(np.int32)
+    pred_at = preds[:, pos2 + 1]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "skip_induction"}
+
+
+def accuracy_running_max(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the running max answer position."""
+    body_len = seq_len // 2
+    sep_pos = body_len + 1
+    # Label at sep_pos is records[sep_pos+1] = max token
+    target = records[:, sep_pos + 1].astype(np.int32)
+    pred_at = preds[:, sep_pos]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "running_max"}
+
+
+def accuracy_token_transition(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the token transition answer position."""
+    body_len = seq_len // 2
+    sep_pos = body_len + 1
+    # Layout: ... [SEP] query_input answer_state ...
+    # Label at sep_pos+1 is records[sep_pos+2] = answer state
+    target = records[:, sep_pos + 2].astype(np.int32)
+    pred_at = preds[:, sep_pos + 1]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "token_transition"}
+
+
+def accuracy_cumulative_sum(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the cumulative sum answer position."""
+    body_len = seq_len // 2
+    sep_pos = body_len + 1
+    # Label at sep_pos is records[sep_pos+1] = result
+    target = records[:, sep_pos + 1].astype(np.int32)
+    pred_at = preds[:, sep_pos]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "cumulative_sum"}
+
+
+def accuracy_multi_state_tracking(records: np.ndarray, preds: np.ndarray, seq_len: int) -> dict:
+    """Accuracy at the final state prediction position (8-state version)."""
+    body_len = seq_len - 4
+    query_pos = body_len + 1
+    # Label at query_pos is records[query_pos+1] = final_state token
+    target = records[:, query_pos + 1].astype(np.int32)
+    pred_at = preds[:, query_pos]
+    correct = (pred_at == target)
+    return {"token_accuracy": float(correct.mean()), "region": "multi_state_tracking"}
+
+
 ACCURACY_FNS = {
     "copy": accuracy_copy,
     "induction": accuracy_induction,
@@ -293,6 +523,22 @@ ACCURACY_FNS = {
     "copy_count": accuracy_copy_count,
     "state_retrieve": accuracy_state_retrieve,
     "selective_parity": accuracy_selective_parity,
+    "pattern_completion": accuracy_pattern_completion,
+    "mode": accuracy_mode,
+    "sort": accuracy_sort,
+    "reverse_copy": accuracy_reverse_copy,
+    "short_associative": accuracy_short_associative,
+    "compress": accuracy_compress,
+    "interleave": accuracy_interleave,
+    "multi_induction": accuracy_multi_induction,
+    "longest_run": accuracy_longest_run,
+    "noisy_copy": accuracy_noisy_copy,
+    "threshold": accuracy_threshold,
+    "skip_induction": accuracy_skip_induction,
+    "running_max": accuracy_running_max,
+    "token_transition": accuracy_token_transition,
+    "cumulative_sum": accuracy_cumulative_sum,
+    "multi_state_tracking": accuracy_multi_state_tracking,
 }
 
 

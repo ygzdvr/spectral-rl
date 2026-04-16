@@ -9,6 +9,10 @@ TASKS = [
     "copy", "induction", "associative", "selective_copy", "needle",
     "counting", "parity", "state_tracking",
     "copy_count", "state_retrieve", "selective_parity",
+    "pattern_completion", "mode", "sort", "reverse_copy", "short_associative",
+    "compress", "interleave", "multi_induction", "longest_run",
+    "noisy_copy", "threshold", "skip_induction",
+    "running_max", "token_transition", "cumulative_sum", "multi_state_tracking",
 ]
 
 MIXERS = {
@@ -60,6 +64,24 @@ MIXERS = {
         "stu_ratio": None,
         "mamba_ratio": None,
     },
+    "mlp_only": {
+        "block_type": "mlp_only",
+        "attn_ratio": None,
+        "stu_ratio": None,
+        "mamba_ratio": None,
+    },
+    "rnn": {
+        "block_type": "rnn",
+        "attn_ratio": None,
+        "stu_ratio": None,
+        "mamba_ratio": None,
+    },
+    "lstm": {
+        "block_type": "lstm",
+        "attn_ratio": None,
+        "stu_ratio": None,
+        "mamba_ratio": None,
+    },
 }
 
 # Alternating-layer variants: each layer uses a single block type, cycling through
@@ -99,6 +121,9 @@ PARAM_MATCHED_SCALES = {
         "alt_attn_stu_mamba": {"d_model": 120, "n_layers": 6, "n_heads": 4, "stu_num_eigh": 16, "mamba_d_state": 64},
         "stu_sandwich": {"d_model": 106, "n_layers": 6, "n_heads": 4, "stu_num_eigh": 16, "mamba_d_state": 64},
         "alt_attn_stu_sandwich": {"d_model": 116, "n_layers": 6, "n_heads": 4, "stu_num_eigh": 16, "mamba_d_state": 64},
+        "mlp_only": {"d_model": 116, "n_layers": 6, "n_heads": 4, "stu_num_eigh": 16, "mamba_d_state": 64},
+        "rnn": {"d_model": 140, "n_layers": 6, "n_heads": 4, "stu_num_eigh": 16, "mamba_d_state": 64},
+        "lstm": {"d_model": 108, "n_layers": 6, "n_heads": 4, "stu_num_eigh": 16, "mamba_d_state": 64},
     },
     "large": {
         "attn": {"d_model": 192, "n_layers": 8, "n_heads": 8, "stu_num_eigh": 16, "mamba_d_state": 64},

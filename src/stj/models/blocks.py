@@ -10,6 +10,7 @@ from flax import nnx
 from stj.config import BlockType, ModelConfig
 
 from .attention import MultiHeadAttention
+from .baselines import LSTMMixer, MLPMixer, RNNMixer
 from .common import Dense, FeedForward, LayerScale, RMSNorm, drop_path, dropout
 from .mamba import Mamba2Mixer, MambaMixer
 from .moe import make_ff_or_moe
@@ -284,4 +285,10 @@ class BlockFactory:
             return MixedBlock(config, include_attn=False, include_stu=True, include_mamba=True, rngs=rngs)
         if block_type == BlockType.attn_stu_mamba:
             return MixedBlock(config, include_attn=True, include_stu=True, include_mamba=True, rngs=rngs)
+        if block_type == BlockType.mlp_only:
+            return ResidualBlock(config, mixer=MLPMixer(config, rngs=rngs), rngs=rngs)
+        if block_type == BlockType.rnn:
+            return ResidualBlock(config, mixer=RNNMixer(config, rngs=rngs), rngs=rngs)
+        if block_type == BlockType.lstm:
+            return ResidualBlock(config, mixer=LSTMMixer(config, rngs=rngs), rngs=rngs)
         raise ValueError(f"Unsupported block type {block_type!r}")

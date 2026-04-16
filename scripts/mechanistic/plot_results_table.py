@@ -12,24 +12,28 @@ RESULTS_CSV = Path("/scratch/gpfs/EHAZAN/tharuntk/mechanistic-runs-h100/results/
 OUT_PATH = Path("/scratch/gpfs/EHAZAN/tharuntk/mechanistic-runs-h100/results/mechanistic_results_table.png")
 
 TASKS = [
-    "copy", "induction", "selective_copy", "associative", "needle",
-    "counting", "parity", "state_tracking",
+    "copy", "induction", "selective_copy", "state_tracking",
     "copy_count", "state_retrieve", "selective_parity",
+    "reverse_copy", "compress", "interleave", "multi_induction", "skip_induction",
+    "multi_state_tracking", "token_transition",
 ]
 TASK_LABELS = [
-    "Copy", "Induction", "Sel. Copy", "Associative", "Needle",
-    "Counting", "Parity", "State Track.",
+    "Copy", "Induction", "Sel. Copy", "State Track.",
     "Copy+Count", "State+Ret.", "Sel.+Parity",
+    "Rev. Copy", "Compress", "Interleave", "Multi-Ind.", "Skip-Ind.",
+    "Multi-State", "Token Trans.",
 ]
 MIXERS = [
     "attn", "stu", "mamba",
     "attn_stu", "attn_mamba", "stu_mamba", "attn_stu_mamba",
-    "alt_attn_stu", "alt_attn_mamba", "alt_stu_mamba", "alt_attn_stu_mamba",
+    "stu_sandwich", "alt_attn_stu", "alt_attn_mamba", "alt_stu_mamba",
+    "alt_attn_stu_mamba", "alt_attn_stu_sandwich",
 ]
 MIXER_LABELS = [
     "Attn", "STU", "Mamba",
     "Attn+STU", "Attn+Mamba", "STU+Mamba", "Attn+STU+Mamba",
-    "Alt Attn/STU", "Alt Attn/Mamba", "Alt STU/Mamba", "Alt Attn/STU/Mamba",
+    "STU Sandwich", "Alt Attn/STU", "Alt Attn/Mamba", "Alt STU/Mamba",
+    "Alt Attn/STU/Mamba", "Alt Attn/STU-Sand.",
 ]
 
 results = {}
@@ -82,16 +86,12 @@ for j in range(n_tasks):
     if len(valid) > 0:
         best_per_task[j] = np.nanmax(col)
 
-# Color mapping: green = good (high acc), red = bad (low acc)
-def acc_to_color(val, col_min, col_max):
+# Color mapping: 0% = deep red, 100% = deep green (absolute scale)
+def acc_to_color(val):
     if np.isnan(val):
         return "#e8e8e8"
-    if col_max == col_min:
-        t = 1.0
-    else:
-        t = (val - col_min) / (col_max - col_min)
-    t = np.clip(t, 0, 1)
-    # Red (worst) -> White (mid) -> Green (best)
+    t = np.clip(val, 0, 1)
+    # Red (0%) -> White (50%) -> Green (100%)
     if t < 0.5:
         r = 1.0
         g = 0.70 + 0.30 * (t / 0.5)
@@ -102,18 +102,8 @@ def acc_to_color(val, col_min, col_max):
         b = 0.70 + 0.05 * ((t - 0.5) / 0.5)
     return (r, g, b)
 
-# Per-column stats for coloring
-col_stats = {}
-for j in range(n_tasks):
-    col = data[:, j]
-    valid = col[~np.isnan(col)]
-    if len(valid) > 0:
-        col_stats[j] = (valid.min(), valid.max())
-    else:
-        col_stats[j] = (0.0, 1.0)
-
 # Create figure
-fig, ax = plt.subplots(figsize=(17, 7.5))
+fig, ax = plt.subplots(figsize=(22, 9.5))
 ax.set_axis_off()
 ax.set_title("Mechanistic Probes — Token Accuracy (higher is better)\nRows sorted by mean-centered score (avg. accuracy above task mean; tasks with more spread contribute more)",
              fontsize=13, fontweight="bold", pad=20)
@@ -134,8 +124,7 @@ for i, mixer in enumerate(MIXERS):
                 row_text.append("100%")
             else:
                 row_text.append(f"{val:.1%}")
-            cmin, cmax = col_stats[j]
-            row_colors.append(acc_to_color(val, cmin, cmax))
+            row_colors.append(acc_to_color(val))
     cell_text.append(row_text)
     cell_colors.append(row_colors)
 

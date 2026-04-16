@@ -474,6 +474,639 @@ def generate_selective_parity(rng: np.random.Generator, num: int, seq_len: int) 
 
 
 # ---------------------------------------------------------------------------
+# New diagnostic tasks – designed to differentiate architectures
+# ---------------------------------------------------------------------------
+
+
+def generate_pattern_completion(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Repeat a short pattern several times, then predict the next tokens.
+
+    [BOS] A B C A B C A B C [SEP] A B C [PAD…]
+
+    Period k is sampled from [2, 6]. The model sees ~3-5 full repetitions,
+    then must continue the pattern after SEP.  Tests periodic/spectral structure
+    recognition — should favor STU and recurrent models.
+    """
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    for i in range(num):
+        k = int(rng.integers(2, 7))  # period 2-6
+        pattern = _rand_content(rng, (k,))
+        # Fill repetitions after BOS
+        body_len = seq_len // 2
+        for t in range(body_len):
+            records[i, 1 + t] = pattern[t % k]
+        # SEP
+        sep_pos = 1 + body_len
+        records[i, sep_pos] = SEP
+        # Target: one full period after SEP
+        target_len = min(k, seq_len - sep_pos - 1)
+        for t in range(target_len):
+            records[i, sep_pos + 1 + t] = pattern[t]
+        # Loss on the target region
+        loss_mask[i, sep_pos: sep_pos + target_len] = 1
+
+    return records, loss_mask
+
+
+def generate_mode(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Find the most frequent token in a sequence (majority element).
+
+    [BOS] x1 x2 … xn [SEP] mode_token [PAD…]
+
+    Uses a small alphabet (8 tokens) so the mode is well-defined at this
+    sequence length.  The mode is guaranteed unique by construction.
+    Tests global aggregation — should favor SSMs/STU.
+    """
+    n_symbols = 8
+    body_len = seq_len // 2
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    for i in range(num):
+        symbols = np.arange(CONTENT_LO, CONTENT_LO + n_symbols, dtype=np.uint16)
+        # Generate counts that guarantee a unique mode
+        counts = rng.integers(1, body_len // n_symbols + 1, size=n_symbols)
+        winner = int(rng.integers(0, n_symbols))
+        counts[winner] = max(counts) + rng.integers(2, 5)  # ensure unique winner
+        # Build sequence from counts
+        body = []
+        for s_idx in range(n_symbols):
+            body.extend([symbols[s_idx]] * int(counts[s_idx]))
+        # Truncate or pad to body_len
+        if len(body) > body_len:
+            body = body[:body_len]
+        while len(body) < body_len:
+            body.append(symbols[winner])
+        body_arr = np.array(body, dtype=np.uint16)
+        rng.shuffle(body_arr)
+        records[i, 1: body_len + 1] = body_arr
+
+        sep_pos = body_len + 1
+        records[i, sep_pos] = SEP
+        records[i, sep_pos + 1] = symbols[winner]
+        loss_mask[i, sep_pos] = 1
+
+    return records, loss_mask
+
+
+def generate_sort(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Sort a short sequence in ascending order.
+
+    [BOS] x1 x2 … xk [SEP] sorted_x1 sorted_x2 … sorted_xk [PAD…]
+
+    k = seq_len // 3 to keep it tractable.  Uses a small range of values
+    (CONTENT_LO to CONTENT_LO+15) so comparisons are easier.
+    Tests both global structure (what values exist) and precise ordering.
+    From the RASP paper: sort has a one-line RASP-L program, so attention
+    models should handle it well.
+    """
+    k = seq_len // 3
+    val_range = 16  # use tokens CONTENT_LO to CONTENT_LO+15
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+
+    for i in range(num):
+        vals = rng.integers(CONTENT_LO, CONTENT_LO + val_range, size=k, dtype=np.uint16)
+        records[i, 0] = BOS
+        records[i, 1: k + 1] = vals
+        records[i, k + 1] = SEP
+        sorted_vals = np.sort(vals)
+        records[i, k + 2: 2 * k + 2] = sorted_vals
+        # Loss on the sorted output region
+        loss_mask[i, k + 1: 2 * k + 1] = 1
+
+    return records, loss_mask
+
+
+def generate_reverse_copy(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Copy a prefix in reverse order.
+
+    [BOS] a1 a2 … ak [SEP] ak … a2 a1 [PAD…]
+
+    k = seq_len // 3.  Tests whether the model can reorder tokens — attention
+    should handle this via position-dependent retrieval, but SSMs process
+    left-to-right and can't easily reverse.
+    """
+    k = seq_len // 3
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+
+    payload = _rand_content(rng, (num, k))
+    records[:, 0] = BOS
+    records[:, 1: k + 1] = payload
+    records[:, k + 1] = SEP
+    records[:, k + 2: 2 * k + 2] = payload[:, ::-1]
+    loss_mask[:, k + 1: 2 * k + 1] = 1
+
+    return records, loss_mask
+
+
+def generate_short_associative(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Key-value associative recall with fewer pairs (6 pairs).
+
+    [BOS] k1 v1 k2 v2 … k6 v6 [SEP] kq vq [PAD…]
+
+    Same as associative but with only 6 pairs instead of 42, making it
+    actually solvable.  Keys are guaranteed unique.
+    """
+    n_pairs = 6
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    for i in range(num):
+        # Unique keys from content range
+        keys = rng.choice(np.arange(CONTENT_LO, CONTENT_HI + 1), size=n_pairs, replace=False).astype(np.uint16)
+        values = _rand_content(rng, (n_pairs,))
+        for p in range(n_pairs):
+            records[i, 1 + 2 * p] = keys[p]
+            records[i, 2 + 2 * p] = values[p]
+        sep_pos = 1 + 2 * n_pairs
+        records[i, sep_pos] = SEP
+        query_idx = int(rng.integers(0, n_pairs))
+        records[i, sep_pos + 1] = keys[query_idx]
+        records[i, sep_pos + 2] = values[query_idx]
+        loss_mask[i, sep_pos + 1] = 1
+
+    return records, loss_mask
+
+
+def generate_compress(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Deduplicate a sequence preserving order of first appearance.
+
+    [BOS] A B A C B D A [SEP] A B C D [PAD…]
+
+    Uses only 10 unique content tokens per sample so the output is short.
+    Body length = seq_len // 3.  Tests running state (tracking what's been
+    seen) — should favor SSMs/STU.
+    """
+    body_len = seq_len // 3
+    n_unique = 10
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    for i in range(num):
+        # Pick 10 unique content tokens for this sample
+        alphabet = rng.choice(
+            np.arange(CONTENT_LO, CONTENT_HI + 1), size=n_unique, replace=False
+        ).astype(np.uint16)
+        # Build body by sampling from this alphabet
+        body = alphabet[rng.integers(0, n_unique, size=body_len)]
+        records[i, 1 : body_len + 1] = body
+
+        sep_pos = body_len + 1
+        records[i, sep_pos] = SEP
+
+        # Deduplicated output preserving first-appearance order
+        seen = set()
+        deduped = []
+        for tok in body:
+            t = int(tok)
+            if t not in seen:
+                seen.add(t)
+                deduped.append(t)
+
+        for j, val in enumerate(deduped):
+            if sep_pos + 1 + j >= seq_len + 1:
+                break
+            records[i, sep_pos + 1 + j] = val
+
+        # Loss mask on output region after SEP
+        out_len = min(len(deduped), seq_len - sep_pos - 1)
+        loss_mask[i, sep_pos : sep_pos + out_len] = 1
+
+    return records, loss_mask
+
+
+def generate_interleave(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """De-interleave two interleaved sequences.
+
+    [BOS] a1 b1 a2 b2 a3 b3 [SEP] a1 a2 a3 b1 b2 b3 [PAD…]
+
+    k = seq_len // 5 (so 2k interleaved input, 2k output).
+    Tests selective positional retrieval — should favor attention.
+    """
+    k = seq_len // 5
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+
+    seq_a = _rand_content(rng, (num, k))
+    seq_b = _rand_content(rng, (num, k))
+
+    records[:, 0] = BOS
+    # Interleave: a1 b1 a2 b2 ...
+    for j in range(k):
+        records[:, 1 + 2 * j] = seq_a[:, j]
+        records[:, 1 + 2 * j + 1] = seq_b[:, j]
+
+    sep_pos = 1 + 2 * k
+    records[:, sep_pos] = SEP
+    # Output: a1 a2 ... ak b1 b2 ... bk
+    records[:, sep_pos + 1 : sep_pos + 1 + k] = seq_a
+    records[:, sep_pos + 1 + k : sep_pos + 1 + 2 * k] = seq_b
+
+    # Loss mask on the 2k output positions after SEP
+    loss_mask[:, sep_pos : sep_pos + 2 * k] = 1
+
+    return records, loss_mask
+
+
+def generate_multi_induction(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Like induction but with a 2-token trigger.
+
+    [BOS] <random> A B C <random> A B [target=C] [PAD…]
+
+    Trigger at pos ~seq_len//4, repeat at ~3*seq_len//4.
+    Loss mask only on the prediction position.
+    Tests harder pattern matching — attention should still do well but SSMs
+    may struggle more than with simple induction.
+    """
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    body_len = seq_len - 1  # after BOS
+    filler = _rand_content(rng, (num, body_len))
+    records[:, 0] = BOS
+    records[:, 1 : body_len + 1] = filler
+
+    # Trigger positions
+    pos1 = seq_len // 4
+    pos2 = 3 * seq_len // 4
+    A = _rand_content(rng, (num,))
+    B = _rand_content(rng, (num,))
+    C = _rand_content(rng, (num,))
+
+    # First occurrence: A B C at pos1, pos1+1, pos1+2
+    records[:, pos1] = A
+    records[:, pos1 + 1] = B
+    records[:, pos1 + 2] = C
+
+    # Second occurrence: A B at pos2, pos2+1, then C at pos2+2
+    records[:, pos2] = A
+    records[:, pos2 + 1] = B
+    records[:, pos2 + 2] = C  # target
+
+    # Loss mask only on the prediction position
+    # preds[:, pos2+1] should predict records[:, pos2+2] = C
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    loss_mask[:, pos2 + 1] = 1
+
+    return records, loss_mask
+
+
+def generate_longest_run(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Find the token with the longest consecutive run and report it.
+
+    [BOS] x1 x2 ... xn [SEP] run_token [PAD…]
+
+    Uses 8 content tokens.  Body length = seq_len // 2.  Guarantees a unique
+    longest run of length 4-8 by construction.
+    Tests sequential scanning — should favor SSMs/recurrent models.
+    """
+    n_symbols = 8
+    body_len = seq_len // 2
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    for i in range(num):
+        symbols = np.arange(CONTENT_LO, CONTENT_LO + n_symbols, dtype=np.uint16)
+        # Generate random body from the alphabet
+        body = symbols[rng.integers(0, n_symbols, size=body_len)]
+
+        # Pick a winner symbol and a run length 4-8
+        winner_idx = int(rng.integers(0, n_symbols))
+        winner = symbols[winner_idx]
+        run_len = int(rng.integers(4, 9))  # 4-8
+
+        # Place the winning run at a random position
+        max_start = body_len - run_len
+        run_start = int(rng.integers(0, max(1, max_start + 1)))
+
+        # First, break any existing runs of length >= 3 in the body by
+        # ensuring no symbol repeats more than 2 times in a row
+        # (except where we'll place the winner run)
+        for t in range(2, body_len):
+            if body[t] == body[t - 1] == body[t - 2]:
+                # Replace with a different symbol
+                alt = symbols[(np.where(symbols == body[t])[0][0] + 1) % n_symbols]
+                body[t] = alt
+
+        # Now place the guaranteed longest run
+        body[run_start : run_start + run_len] = winner
+
+        # Make sure the run doesn't extend beyond its boundaries
+        if run_start > 0 and body[run_start - 1] == winner:
+            alt = symbols[(winner_idx + 1) % n_symbols]
+            body[run_start - 1] = alt
+        if run_start + run_len < body_len and body[run_start + run_len] == winner:
+            alt = symbols[(winner_idx + 1) % n_symbols]
+            body[run_start + run_len] = alt
+
+        records[i, 1 : body_len + 1] = body
+
+        sep_pos = body_len + 1
+        records[i, sep_pos] = SEP
+        records[i, sep_pos + 1] = winner
+
+        loss_mask[i, sep_pos] = 1
+
+    return records, loss_mask
+
+
+def generate_noisy_copy(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Copy a prefix, but one random token is corrupted. Model must output the original.
+
+    [BOS] a1 a2 a3 ... ak [SEP] a1 a2 a3' ... ak [QUERY] a3 [PAD...]
+
+    Where a3' != a3 (corrupted at a random position). k = seq_len // 4.
+    Loss mask on the answer position (after QUERY).
+    Tests comparison/mismatch detection across two copies — attention should excel.
+    """
+    k = seq_len // 4
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+
+    payload = _rand_content(rng, (num, k))
+    records[:, 0] = BOS
+    records[:, 1 : k + 1] = payload
+    records[:, k + 1] = SEP
+
+    # Create corrupted copy
+    corrupted = payload.copy()
+    corrupt_pos = rng.integers(0, k, size=num)
+    for i in range(num):
+        orig = corrupted[i, corrupt_pos[i]]
+        # Pick a different token
+        replacement = int(rng.integers(CONTENT_LO, CONTENT_HI))
+        if replacement >= orig:
+            replacement += 1
+        corrupted[i, corrupt_pos[i]] = replacement
+
+    records[:, k + 2 : 2 * k + 2] = corrupted
+
+    # QUERY token then the original (uncorrupted) value
+    query_pos = 2 * k + 2
+    records[:, query_pos] = QUERY
+    for i in range(num):
+        records[i, query_pos + 1] = payload[i, corrupt_pos[i]]
+
+    # Loss mask on the answer position (pred at query_pos predicts record[query_pos+1])
+    loss_mask[:, query_pos] = 1
+
+    return records, loss_mask
+
+
+def generate_threshold(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Does a query token appear more than N times in the body? Binary output.
+
+    [BOS] x1 x2 ... xn [SEP] query_token answer_token [PAD...]
+
+    body_len = seq_len // 2. Uses 8 content tokens. threshold N=3.
+    answer_token = CONTENT_LO if count <= 3, CONTENT_LO+1 if count > 3.
+    Loss mask on the answer position.
+    Easier than exact counting but still tests aggregation.
+    """
+    n_symbols = 8
+    body_len = seq_len // 2
+    threshold_n = 3
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    symbols = np.arange(CONTENT_LO, CONTENT_LO + n_symbols, dtype=np.uint16)
+
+    for i in range(num):
+        body = symbols[rng.integers(0, n_symbols, size=body_len)]
+        records[i, 1 : body_len + 1] = body
+
+        sep_pos = body_len + 1
+        records[i, sep_pos] = SEP
+
+        # Pick a query token from the symbol set
+        query_tok = symbols[int(rng.integers(0, n_symbols))]
+        records[i, sep_pos + 1] = query_tok
+
+        count = int(np.sum(body == query_tok))
+        answer = CONTENT_LO + 1 if count > threshold_n else CONTENT_LO
+        records[i, sep_pos + 2] = answer
+
+        # Loss mask: pred at sep_pos+1 predicts records[sep_pos+2]
+        loss_mask[i, sep_pos + 1] = 1
+
+    return records, loss_mask
+
+
+def generate_skip_induction(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Like induction but with a 1-token gap.
+
+    [BOS] <random> A X B <random> A Y [target=B] [PAD...]
+
+    Place (A, X, B) early at pos ~seq_len//4, then (A, Y) at ~3*seq_len//4;
+    predict B (the token 2 positions after the first A). X and Y are random filler.
+    Loss mask only on the prediction position.
+    Tests skip-gram pattern matching — harder than basic induction.
+    """
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    body_len = seq_len - 1  # after BOS
+    filler = _rand_content(rng, (num, body_len))
+    records[:, 0] = BOS
+    records[:, 1 : body_len + 1] = filler
+
+    # Trigger positions
+    pos1 = seq_len // 4
+    pos2 = 3 * seq_len // 4
+    A = _rand_content(rng, (num,))
+    X = _rand_content(rng, (num,))
+    B = _rand_content(rng, (num,))
+    Y = _rand_content(rng, (num,))
+
+    # First occurrence: A X B at pos1, pos1+1, pos1+2
+    records[:, pos1] = A
+    records[:, pos1 + 1] = X
+    records[:, pos1 + 2] = B
+
+    # Second occurrence: A Y at pos2, pos2+1, then B at pos2+2 (target)
+    records[:, pos2] = A
+    records[:, pos2 + 1] = Y
+    records[:, pos2 + 2] = B  # target
+
+    # Loss mask: preds[:, pos2+1] should predict records[:, pos2+2] = B
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    loss_mask[:, pos2 + 1] = 1
+
+    return records, loss_mask
+
+
+# ---------------------------------------------------------------------------
+# SSM-favoring tasks – require sequential / recurrent state tracking.
+# ---------------------------------------------------------------------------
+
+
+def generate_running_max(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Track the running maximum of a sequence and report it.
+
+    [BOS] x1 x2 ... xn [SEP] max_token [PAD…]
+
+    Body length = seq_len // 2.  Uses 32 content tokens (CONTENT_LO to CONTENT_LO+31).
+    The model must maintain a running max across the entire body — inherently sequential.
+    """
+    n_values = 32
+    body_len = seq_len // 2
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    # Generate random body from 32 values
+    body = rng.integers(CONTENT_LO, CONTENT_LO + n_values, size=(num, body_len), dtype=np.uint16)
+    records[:, 1 : body_len + 1] = body
+
+    sep_pos = body_len + 1
+    records[:, sep_pos] = SEP
+
+    # Compute running max for each sample
+    max_vals = body.max(axis=1)  # (num,)
+    records[:, sep_pos + 1] = max_vals.astype(np.uint16)
+
+    loss_mask[:, sep_pos] = 1
+    return records, loss_mask
+
+
+def generate_token_transition(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Track automaton state and report the state right after a query token's first occurrence.
+
+    [BOS] s1 s2 s3 ... sn [SEP] query_input answer_state [PAD…]
+
+    Body length = seq_len // 2.  Uses 4 input tokens and 4 state tokens.
+    Same fixed transition table as state_tracking (seed 12345).
+    The query asks: "what was the automaton state right after you first saw input token X?"
+    Requires BOTH sequential state tracking AND retrieval of a specific moment.
+    """
+    n_states = 4
+    n_inputs = 4
+    input_lo = CONTENT_LO
+    input_hi = CONTENT_LO + n_inputs  # exclusive
+    state_tokens = [CONTENT_LO + n_inputs + s for s in range(n_states)]
+
+    # Same fixed transition table as state_tracking
+    table_rng = np.random.default_rng(12345)
+    transitions = table_rng.integers(0, n_states, size=(n_states, n_inputs))
+
+    body_len = seq_len // 2
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    # Generate random input sequences
+    inputs = rng.integers(input_lo, input_hi, size=(num, body_len), dtype=np.uint16)
+    records[:, 1 : body_len + 1] = inputs
+
+    sep_pos = body_len + 1
+    records[:, sep_pos] = SEP
+
+    for i in range(num):
+        # Simulate automaton, tracking state after each step
+        state = 0
+        # Track the state right AFTER first occurrence of each input token
+        first_seen_state = {}  # input_token -> state after processing it
+        for t in range(body_len):
+            inp_tok = int(inputs[i, t])
+            inp_idx = inp_tok - input_lo
+            state = int(transitions[state, inp_idx])
+            if inp_tok not in first_seen_state:
+                first_seen_state[inp_tok] = state
+
+        # Pick a query token that actually appears in the sequence
+        unique_inputs = list(first_seen_state.keys())
+        query_tok = unique_inputs[int(rng.integers(0, len(unique_inputs)))]
+        answer_state = first_seen_state[query_tok]
+
+        records[i, sep_pos + 1] = query_tok
+        records[i, sep_pos + 2] = state_tokens[answer_state]
+
+    loss_mask[:, sep_pos + 1] = 1
+    return records, loss_mask
+
+
+def generate_cumulative_sum(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Compute the cumulative sum mod 8 of a sequence of small numbers.
+
+    [BOS] x1 x2 ... xn [SEP] result [PAD…]
+
+    Body length = seq_len // 2.  Input tokens CONTENT_LO to CONTENT_LO+3 represent values 0-3.
+    result = (sum of all values) mod 8, encoded as CONTENT_LO + result.
+    Requires accumulating a running sum — inherently sequential.
+    """
+    n_inputs = 4
+    body_len = seq_len // 2
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    # Generate random body from 4 values (representing 0-3)
+    inputs = rng.integers(CONTENT_LO, CONTENT_LO + n_inputs, size=(num, body_len), dtype=np.uint16)
+    records[:, 1 : body_len + 1] = inputs
+
+    sep_pos = body_len + 1
+    records[:, sep_pos] = SEP
+
+    # Compute cumulative sum mod 8
+    values = inputs.astype(np.int64) - CONTENT_LO  # map to 0-3
+    total = values.sum(axis=1) % 8  # (num,)
+    records[:, sep_pos + 1] = (CONTENT_LO + total).astype(np.uint16)
+
+    loss_mask[:, sep_pos] = 1
+    return records, loss_mask
+
+
+def generate_multi_state_tracking(rng: np.random.Generator, num: int, seq_len: int) -> tuple[np.ndarray, np.ndarray]:
+    """Like state_tracking but with 8 states and 4 inputs — harder version.
+
+    [BOS] input1 input2 ... inputN [QUERY] final_state [PAD…]
+
+    Uses 4 input tokens (CONTENT_LO..CONTENT_LO+3) and 8 state tokens
+    (CONTENT_LO+4..CONTENT_LO+11).
+    Fixed transition table with seed 54321 (different from state_tracking).
+    More states means attention needs more capacity to simulate the automaton.
+    """
+    n_states = 8
+    n_inputs = 4
+    input_lo = CONTENT_LO
+    input_hi = CONTENT_LO + n_inputs  # exclusive
+    state_tokens = [CONTENT_LO + n_inputs + s for s in range(n_states)]
+
+    # Fixed transition table with different seed
+    table_rng = np.random.default_rng(54321)
+    transitions = table_rng.integers(0, n_states, size=(n_states, n_inputs))
+
+    body_len = seq_len - 4  # leave room for BOS, QUERY, answer, padding
+    records = np.full((num, seq_len + 1), PAD, dtype=np.uint16)
+    loss_mask = np.zeros((num, seq_len), dtype=np.uint8)
+    records[:, 0] = BOS
+
+    # Generate random input sequences
+    inputs = rng.integers(input_lo, input_hi, size=(num, body_len), dtype=np.uint16)
+    records[:, 1 : body_len + 1] = inputs
+
+    query_pos = body_len + 1
+    records[:, query_pos] = QUERY
+
+    # Simulate automaton for each sample
+    for i in range(num):
+        state = 0  # start state
+        for t in range(body_len):
+            inp = int(inputs[i, t]) - input_lo
+            state = int(transitions[state, inp])
+        records[i, query_pos + 1] = state_tokens[state]
+
+    loss_mask[:, query_pos] = 1
+    return records, loss_mask
+
+
+# ---------------------------------------------------------------------------
 TASKS = {
     "copy": generate_copy,
     "induction": generate_induction,
@@ -486,6 +1119,22 @@ TASKS = {
     "copy_count": generate_copy_count,
     "state_retrieve": generate_state_retrieve,
     "selective_parity": generate_selective_parity,
+    "pattern_completion": generate_pattern_completion,
+    "mode": generate_mode,
+    "sort": generate_sort,
+    "reverse_copy": generate_reverse_copy,
+    "short_associative": generate_short_associative,
+    "compress": generate_compress,
+    "interleave": generate_interleave,
+    "multi_induction": generate_multi_induction,
+    "longest_run": generate_longest_run,
+    "noisy_copy": generate_noisy_copy,
+    "threshold": generate_threshold,
+    "skip_induction": generate_skip_induction,
+    "running_max": generate_running_max,
+    "token_transition": generate_token_transition,
+    "cumulative_sum": generate_cumulative_sum,
+    "multi_state_tracking": generate_multi_state_tracking,
 }
 
 
