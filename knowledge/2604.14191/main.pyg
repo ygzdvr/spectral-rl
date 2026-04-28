@@ -1,0 +1,24 @@
+# --- hedgehog projection module --- #
+class HedgehogProjection(nn.Module):
+    def __init__(self, config, head_size, bias=True):
+        super().__init__()
+        self.config = config
+        self.phi = nn.Linear(head_size, head_size, bias=bias)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x.shape: [B, S, H, D]
+        #
+        # B: batch size
+        # H: number of heads
+        # S: sequence length
+        # D: per head embedding size
+        x = self.phi(x)
+
+        # negative mapping enabled as in hedgehog
+        x = torch.cat([x, -x], dim=-1)  # [B, H, S, 2D]
+
+        # NOTE: we use softmax as activation function here instead of
+        # default exponential following hedgehog paper appendix to
+        # avoid numerical overflows; softmax is applied on embedding
+        # dimension here NOT sequence length as in standard softmax attention
+        return x.softmax(dim=-1)

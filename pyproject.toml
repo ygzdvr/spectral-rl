@@ -33,6 +33,18 @@ vision = [
   "pandas>=3.0.2",
   "pyarrow>=23.0.1",
 ]
+rl = [
+  # Brax + MuJoCo stack for JaxGCRL env interop.
+  # Pins match JaxGCRL's pyproject.toml exactly — this is the combination
+  # empirically verified (see PLAN.md §5.5 week-1 gate). Newer Brax removes
+  # ``brax.v1`` but we stub jaxgcrl.agents in stj.rl.env_bridge so neither
+  # the v1 import nor ``wandb_osh`` is actually executed; still, pinning
+  # avoids spurious upstream MuJoCo API drift (e.g. ``Data(contact=...)``
+  # was removed in mujoco 3.7).
+  "brax==0.12.1",
+  "mujoco==3.2.7",
+  "mujoco-mjx==3.2.7",
+]
 
 [tool.setuptools]
 package-dir = { "" = "src" }

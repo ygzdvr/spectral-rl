@@ -1,0 +1,60 @@
+\begin{table}[h]
+    \centering
+    \caption{\textbf{Memory Bottleneck Analysis.} 
+    Detailed breakdown of the fixed State Memory versus the linear KV-Cache component. 
+    Counts ($N$) represent totals across all layers.
+    Values are converted to \textbf{KB} ($1024$ bytes) for readability.
+    \textbf{Total Footprint} sums these to define the memory usage function $M(L)$.}
+    \label{tab:memory_breakdown}
+    \small
+    \setlength{\tabcolsep}{11pt}
+    
+    \begin{tabular}{l l r l r l}
+        \toprule
+        & \multicolumn{2}{c}{\textbf{State Memory (Fixed)}} 
+        & \multicolumn{2}{c}{\textbf{KV-Cache (Linear)}} 
+        & \textbf{Total Footprint $M(L)$} \\
+        \cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-6}
+        
+        \textbf{Model} 
+        & \textit{Calc. (Elements)} & \textit{Size} 
+        & \textit{Calc. (Elements)} & \textit{Size} 
+        & \textit{Formula} \\
+        
+        & ($N_{\text{SSM}} \times d_H \times d_S$) & \textit{(KB)} 
+        & ($N_{\text{KV}} \times d_H \times 2 \times L$) & \textit{(KB)} 
+        & ($A + B \cdot L$) (KB) \\
+        
+        \midrule
+        \textsc{Retrieval-Aware} 
+        & $492 \times 64 \times 8$ & \textbf{492} 
+        & $10 \times 64 \times 2 \times L$ & \textbf{2.5 L} 
+        & $492 + 2.5 L$ \\
+
+        \textsc{Layer-wise (25\%)} 
+        & $384 \times 64 \times 64$ & 3{,}072 
+        & $32 \times 64 \times 2 \times L$ & 8 L 
+        & $3{,}072 + 8 L$ \\
+        
+        \textsc{Layer-wise (50\%)} 
+        & $256 \times 64 \times 64$ & 2,048 
+        & $64 \times 64 \times 2 \times L$ & 16 L 
+        & $2{,}048 + 16 L$ \\
+        
+        \textsc{Llama-3.2-1B} 
+        & \multicolumn{1}{c}{---} & 0 
+        & $128 \times 64 \times 2 \times L$ & 32 L 
+        & $32 L$ \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+
+
+    
+        
+        
+        
+        
+        
+        

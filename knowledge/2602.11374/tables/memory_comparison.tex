@@ -1,0 +1,72 @@
+\newcommand{\MemoryUsageCaption}{%
+\textbf{Memory Usage Across Sequence Lengths.} Inference memory (MB) per sequence for hybrids matching the \textbf{teacher} \textsc{Llama-3.2-1B}.
+\textsc{Retrieval-Aware} minimizes footprint through two mechanisms: (1) a reduced SSM state dimension ($d=8$) lowers constant overhead, and (2) retaining only 2\% attention heads reduces the KV cache.
+This yields substantial savings relative to layer-wise baselines (25\% and 50\%) in \Cref{tab:method_comparison}.
+Full analysis in \Cref{app:memory_limits}.%
+}
+
+\iftwocolumn{
+\begin{table}
+\setlength{\tabcolsep}{3pt}
+\caption{\MemoryUsageCaption}
+\label{tab:memory_comparison}
+\resizebox{\linewidth}{!}{
+\begin{tabular}{lccc}
+\toprule
+\textbf{Model} & \textbf{$L\!=\!128$} & \textbf{$L\!=\!2048$} & \textbf{$L\!=\!4096$}\\
+\midrule
+\cellcolor{lightblue}\textsc{Hybrid-Llamba} 
+& \cellcolor{lightblue}0.8 MB\mult{×1.0} 
+& \cellcolor{lightblue}5.7 MB\mult{×1.0} 
+& \cellcolor{lightblue}11.0 MB\mult{×1.0}\\
+\textsc{Hybrid-MOHAWK}   
+& 4.1 MB\mult{×5.1}   
+& 19.5 MB\mult{×3.4} 
+& 35.8 MB\mult{×3.3}\\
+\textsc{Mamba-in-Llama}  
+& 4.2 MB\mult{×5.1}   
+& 35.7 MB\mult{×6.2} 
+& 69.2 MB\mult{×6.3}\\
+\textsc{Llama-3.2-1B}    
+& 4.2 MB\mult{×5.1}   
+& 67.1 MB\mult{×11.7}
+& 134.2 MB\mult{×12.2}\\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+}{
+\begin{wraptable}{r}{0.5\textwidth}
+\vspace{-13pt}
+\centering
+\setlength{\tabcolsep}{3pt}
+\normalsize
+\caption{\MemoryUsageCaption}
+\label{tab:memory_comparison}
+\resizebox{\linewidth}{!}{
+\begin{tabular}{lccc}
+\toprule
+\textbf{Model} & \textbf{$L\!=\!128$} & \textbf{$L\!=\!2048$} & \textbf{$L\!=\!4096$}\\
+\midrule
+\cellcolor{lightblue}\textsc{Retrieval-Aware} 
+& \cellcolor{lightblue}0.8 MB\mult{×1.0} 
+& \cellcolor{lightblue}5.7 MB\mult{×1.0} 
+& \cellcolor{lightblue}11.0 MB\mult{×1.0}\\
+\textsc{Layer-wise (25\%)}
+& 4.1 MB\mult{×5.1}   
+& 19.5 MB\mult{×3.4} 
+& 35.8 MB\mult{×3.3}\\
+\textsc{Layer-wise (50\%)}
+& 4.2 MB\mult{×5.1}   
+& 35.7 MB\mult{×6.2} 
+& 69.2 MB\mult{×6.3}\\
+\textsc{Llama-3.2-1B}    
+& 4.2 MB\mult{×5.1}   
+& 67.1 MB\mult{×11.7}
+& 134.2 MB\mult{×12.2}\\
+\bottomrule
+\end{tabular}
+}
+\vspace{-30pt}
+\end{wraptable}
+}

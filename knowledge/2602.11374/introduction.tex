@@ -1,0 +1,26 @@
+\input{figures/placement}
+
+\section{Introduction}
+\label{sec:introduction}
+
+State-space models (SSMs) show strong language modeling capabilities with high efficiency, but their constant-memory design causes them to underperform Transformers on benchmarks that require referencing earlier context---a function known as in-context retrieval \citep{zoology,gather_and_aggregate}.
+To bridge this gap, recent hybrid architectures combine SSM backbones with a small number of attention heads that cache the full sequence history.
+Recently, \citet{gather_and_aggregate} showed that retrieval capabilities in such hybrid models naturally concentrate in attention heads termed Gather-and-Aggregate (G\&A), undertaking the burden of retrieval from SSMs and allowing them to focus on general language modeling.
+At the same time, their findings suggest that only a few of these heads are needed, implying that many existing hybrids retain substantially more attention than functionally necessary and therefore incur avoidable memory overhead.
+
+Motivated by this observation, we introduce \textit{retrieval-aware distillation}, a strategy that transforms pretrained Transformers into hybrids by explicitly preserving the retrieval components that SSMs struggle to learn, yielding $5$--$6\times$ memory savings over comparable hybrids.
+As illustrated in \Cref{fig:placement}, we first score attention heads by ablation on a synthetic KV-retrieval task and keep only the high-scoring ones.
+We then replace the remaining attention heads with SSM-based recurrent heads and perform standard distillation into the resulting hybrid student.
+Unlike prior hybrid distillation methods \citep{mamballama,zamba2,hymba} that use pre-set attention layouts (e.g., fixed ratios or alternating layers), retrieval-aware distillation selects and preserves specific individual attention heads based on empirical retrieval functionality, thereby reducing overhead without sacrificing performance.
+
+
+We apply retrieval-aware distillation to Llama-3.2-1B and Qwen2.5-1.5B using the MOHAWK distillation framework \citep{mohawk}.
+Across both models, \textit{retaining just 10 attention heads (2\% of 512) recovers over 95\% of the full Transformer’s performance}, with little improvement beyond that.
+By comparison, prior distillation baselines \citep{mamballama,mohawk} require \textit{at least} 25\% of heads to reach similar performance, reducing the attention-head budget by over $10\times$.
+
+We confirm that the gains come from restored retrieval by analyzing hybrids with different numbers of retained G\&A heads. Retaining only the top 10 retrieval heads markedly improves retrieval-intensive benchmarks over a distilled SSM-only student (no retained attention heads), e.g., \textit{SWDE: 27.7\%$\rightarrow$71.1\%, KV-Retrieval: 13.2\%$\rightarrow$99\%}, and yields substantial perplexity gains—enough to close most of the perplexity gap on retrieval-intensive tokens \citep{zoology}. Attention-map visualizations support this interpretation, showing that G\&A operations concentrate in the preserved heads, consistent with the specialization observed in full-layer hybrids \citep{gather_and_aggregate}.
+
+Moreover, we show that retrieval-aware hybrids allow a drastically simpler SSM backbone. 
+In particular, the SSM state dimension can be reduced by $8\times$ (e.g., from $64$ to $8$) with limited performance degradation. This suggests that large state dimensions in pure SSMs often compensate for missing retrieval capability; once attention assumes this role, smaller states suffice. 
+
+Overall, by reducing both the attention cache and the SSM state, retrieval-aware hybrids are $5\times$ more memory-efficient on short sequences (128 tokens) and up to $6\times$ on long sequences (4K tokens) relative to other hybrids, with corresponding gains in prefill and decoding throughput.

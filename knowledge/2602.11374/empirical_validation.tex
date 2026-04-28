@@ -1,0 +1,102 @@
+\input{tables/memory_comparison}
+\input{tables/method_comparison}
+
+\section{Empirical Validation}
+\label{sec:empirical_validation}
+We now provide empirical evidence that retaining Gather-and-Aggregate (G\&A) heads during distillation from a pretrained Transformer to a Transformer-SSM hybrid allows the student model to close the performance gap between the two architectures. These results demonstrate that performance gains depend not on \emph{how many} attention heads are used, but on \emph{which} heads are retained and \emph{where} they are placed.
+
+\subsection{Distillation Settings}
+\label{subsec:training}
+We validate our method by distilling \textbf{Llama-3.2-1B-Instruct} and \textbf{Qwen-2.5-1.5B-Instruct} into their respective hybrids, \textsc{Hybrid-Llamba-1B} (following \citet{llamba}) and \textsc{Hybrid-Qwen2-1.5B}.
+
+We adapt the MOHAWK framework \citep{mohawk} to train these models. Standard MOHAWK requires a \textit{Matrix Orientation} phase to align the student's randomly initialized matrices with the teacher's feature space. 
+In our case, this step is unnecessary because we initialize the student by directly copying the teacher's most critical attention heads. Since these heads preserve the teacher's internal feature alignment, we can bypass orientation and proceed directly to training:
+
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Hidden-State Alignment:} We train the student's new SSM components to approximate the teacher's block outputs. 
+    The retained attention heads act as stable ``anchors,'' ensuring the SSMs learn features compatible with the existing residual stream.
+    \item \textbf{Knowledge Distillation:} We fine-tune the full model end-to-end on a mixture of datasets, minimizing the Cross-Entropy loss between student and teacher logits until convergence.
+\end{enumerate}
+
+The complete hyperparameter and implementation details are provided in \Cref{app:experimental_setup}.
+
+\subsection{Downstream Performance}
+We begin by evaluating a series of distilled hybrids with varying numbers of retained attention heads. Heads are added in order of importance, ranked by their score on the synthetic key-value retrieval task (\Cref{tab:kv_retrieval_comparison}), where lower scores indicate greater contribution to retrieval. As shown in \Cref{tab:performance_comparison}, even a small number of carefully selected G\&A heads enables strong performance across benchmarks---particularly on retrieval-heavy tasks.
+
+Performance improves sharply as the top 10–20 G\&A heads are added, after which gains begin to plateau. This confirms that in-context retrieval is bottlenecked by a small subset of attention heads, and that the retrieval-guided distillation captures the necessary functionality with minimal attention overhead.
+
+
+
+
+
+\subsection{Comparison with Heuristic Placement Strategies}
+To contextualize the effectiveness of our retrieval-aware placement, we compare against two recent hybrid distillation frameworks. Unlike our targeted approach, these baselines rely on rigid, periodic heuristics:
+
+    
+
+\input{figures/train_perplexity}
+
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Fixed interleaving}.
+    This strategy selects a \textit{fixed} uniform interleaving pattern from the start, retaining Attention only at predetermined layer indices (a global stride with a chosen offset).
+    This is the placement heuristic used in \textbf{MOHAWK}~\citep{mohawk} to place Attention layers.
+
+    \item \textbf{Annealed interleaving}.
+    This strategy applies an \textit{annealed} replacement schedule under a global stride pattern, progressively reducing the fraction of Attention layers across stages (e.g., 50\% $\rightarrow$ 25\% $\rightarrow$ 12.5\%).
+    This is the placement heuristic used in \textbf{Mamba-In-The-Llama}~\citep{mamballama} to place Attention layers.
+    It leverages State-Space-Duality (SSD)~\citep{mamba2} to initialize new SSM parameters $(C,B,X)$ from the teacher Attention weights $(Q,K,V)$; we omit their alignment stages (SFT, DPO) to isolate the effect of attention placement.
+\end{enumerate}
+
+\Cref{tab:method_comparison} demonstrates that while all methods achieve teacher-level parity, our approach is significantly more efficient. Where heuristic baselines must retain 25--50\% of attention heads to maintain performance, our retrieval-aware method matches this accuracy with only 2\% of heads.
+
+This reduction yields substantial hardware benefits. 
+Retrieval-aware distillation reduces memory usage by $3\text{--}6\times$ compared to baselines on long sequences (see \Cref{app:memory_limits} for detailed calculation).
+This advantage stems from the fundamental difference in complexity: SSM memory is determined by the state dimension ($O(1)$ w.r.t sequence length), whereas Attention incurs linearly growing KV-cache costs ($O(L)$). 
+By stripping away all attention heads except those strictly necessary for retrieval, we minimize the impact of the memory bandwidth bottleneck \citep{datamovement,dao2022flashattention}.
+
+
+
+
+
+
+
+\subsection{Perplexity Reflects Retrieval Capacity}
+To evaluate whether the retrieval probe selects heads that benefit distillation, we incrementally add attention heads in order of KV-retrieval importance and track validation perplexity during training.
+
+\Cref{fig:train_perplexity} shows a clear pattern: adding the first 10 retrieval-critical heads yields the largest perplexity reduction, and most gains are reached by 10--20 heads, with diminishing returns thereafter.
+This supports our ranking strategy, since heads that score highly on synthetic KV-retrieval also drive the largest improvements during distillation, while lower-ranked heads contribute little.
+
+Interpreting absolute perplexity, however, requires care.
+Some linear baselines \citep{mamba2,yang2024gateddeltanetworksimproving} can achieve lower \emph{overall} perplexity than Transformers, yet \citet{zoology} showed that Transformers retain an advantage on tokens that require substantial associative recall.
+We therefore interpret perplexity changes alongside \Cref{tab:performance_comparison}: as heads are added, retrieval-heavy benchmarks improve substantially while knowledge-focused tasks change little, suggesting that the perplexity gains primarily reflect better prediction on retrieval-demanding tokens rather than broad improvements in general language modeling.
+
+
+
+
+\input{tables/state_size_comparison}
+
+\subsection{G\&A Functionality Remains Localized in Attention}
+\label{subsec:delegated}
+
+\citet{gather_and_aggregate} show that in pretrained hybrid models, Gather-and-Aggregate (G\&A) roles are naturally delegated to attention heads, due to their ability to attend over the entire sequence. Since our method explicitly preserves the teacher’s most retrieval-critical attention heads, we expect this delegation to persist in the distilled hybrid.
+To verify this, we evaluate the contribution of each head in the hybrid model by ablating them individually and measuring the resulting accuracy drop on the synthetic key-value retrieval task. 
+
+\Cref{tab:kv_retrieval_hybrid} reports the 20 most impactful heads from both the SSM and attention groups, ranked by retrieval sensitivity.
+The results reveal a clear divide: \textbf{11 out of 20} attention heads fall below the accuracy threshold of 0.7 and are thus considered crucial for retrieval, while only \textbf{5 out of 492} SSM heads meet this criterion. 
+This validates our core assumption: by selectively retaining the teacher’s retrieval-critical heads, we ensure that retrieval is handled exactly where it should be---enabling leaner hybrid architectures with interpretable, task-aligned specialization.
+
+
+\subsection{Offloading Retrieval Enables Leaner States}
+
+State-space models maintain a recurrent state that evolves over time to model long sequences. The dimensionality of this state, \texttt{d\_state}, controls the model’s ability to store and manipulate information across time. 
+We hypothesize that large states are primarily needed for memorization and retrieval. Since SSMs lack access to the full sequence history, they rely on this recurrent memory to carry forward relevant information. 
+However, once retrieval is handled by a small set of explicit G\&A attention heads, the recurrent state no longer needs to serve as long-term memory. Instead, it can focus on local language modeling, which requires significantly less capacity.
+
+To test this, we fix the top 20 retrieval-critical attention heads and vary \texttt{d\_state} across the SSM layers. 
+As shown in \Cref{tab:state_size_comparison}, reducing \texttt{d\_state} from 64 to 8 preserves strong performance across both knowledge-focused and retrieval-heavy benchmarks. 
+This confirms that once retrieval is offloaded to attention, the SSM backbone can be substantially simplified without degrading effectiveness.
+
+These architectural savings translate directly to inference memory: 
+\Cref{tab:memory_comparison} reports per-sequence memory across context lengths for teacher-level hybrids, and shows that pairing a smaller \texttt{d\_state} with a small set of retained attention heads substantially reduces the footprint across both short and long sequences relative to heuristic baselines.
+Even with more aggressive compression, coverage remains high: setting \texttt{d\_state}{=}4 drops coverage to below 90\%, but still substantially exceeds an SSM-only model with \texttt{d\_state}{=}64, which reaches only $\sim$50\% coverage (see \Cref{tab:performance_comparison}).
+These results are consistent with \Cref{subsec:delegated}, which shows that even a small fraction of SSM heads still contributes to in-context retrieval. This suggests that while attention carries most of the retrieval workload, SSM components still provide auxiliary support for specific retrieval patterns. Fully isolating these roles requires further study.

@@ -1,0 +1,16 @@
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth,
+    trim=40mm 83mm 33mm 80mm, clip]{assets/retrieval_distillation.pdf}
+    
+    \caption{
+    \textbf{Retrieval-Aware Attention Placement During Distillation.}
+    We add a retrieval-guided step before standard distillation:
+    (1) ablate each attention head in the pretrained Transformer and measure the accuracy drop on a synthetic KV-retrieval probe to obtain a retrieval-importance score;
+    (2) retain only heads above a threshold and replace the rest with recurrent heads;
+    (3) distill into a hybrid student.
+    We use KV-retrieval only for head ranking; it identifies the same G\&A heads that drive retrieval-intensive performance \citep{gather_and_aggregate}.
+    Unlike heuristic hybrids, this yields non-uniform attention placement that preserves performance with far fewer heads and reduces attention’s KV-cache bandwidth cost \citep{dao2022flashattention}.
+    }
+    \label{fig:placement}
+\end{figure*}

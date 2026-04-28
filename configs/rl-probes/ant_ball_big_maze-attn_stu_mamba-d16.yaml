@@ -1,0 +1,122 @@
+# ant_ball_big_maze deep-dive — single architecture, 5 seeds, 100M env_steps.
+#
+# Written 2026-04-22. Third of three S+R+Q triple-compound probes
+# (see PLAN §4). ant_ball_big_maze combines S (ant locomotion) + R (maze
+# navigation) + Q (ball manipulation). Not in wave-1, so no prior
+# stability data — defaulting to reward_scaling=0.01 for safety.
+#
+# Backend: spring (not mjx) — matches other ant-family envs in wave-1.
+# Factory strips the ``ant_ball_`` prefix to get layout="big_maze" and
+# constructs AntBallMaze(maze_layout_name="big_maze").
+#
+# Logging envelope (same as arm_binpick_hard probe):
+#   - Per-step (log_every=1): ~19 530 log lines
+#   - Eval every 50k env_steps -> ~2170 eval points per seed
+#   - Checkpoints: 199 periodic + 1 final + 1 best = 201 total per seed
+run_name: probe-ant_ball_big_maze-attn_stu_mamba-d16
+seed: 0
+total_env_steps: 100000000
+log_every: 1
+compute_dtype: bf16
+param_dtype: fp32
+optimizer_dtype: fp32
+
+model:
+  vocab_size: 1
+  d_model: 32
+  n_layers: 16
+  n_heads: 4
+  max_sequence_length: 32
+  mlp_ratio: 4.0
+  activation: swiglu
+  block_type: attn_stu_mamba
+  attn_ratio: 4.0
+  stu_ratio: 4.0
+  mamba_ratio: 4.0
+  rope: false
+  alibi: false
+  sliding_window: null
+  attention_dropout: 0.0
+  residual_dropout: 0.0
+  embedding_dropout: 0.0
+  tie_embeddings: false
+  rms_norm_eps: 1.0e-6
+  use_bias: false
+  compute_dtype: bf16
+  stu_num_eigh: 16
+  stu_use_hankel_L: false
+  stu_use_approx: true
+  mamba_d_state: 64
+  mamba_expand: 2
+  mamba_d_conv: 4
+  mamba_headdim: 16
+  mamba_chunk_size: 32
+  mamba_version: 2
+  moe_num_experts: 1
+
+optimizer:
+  optimizer_type: adamw
+  learning_rate: 3.0e-4
+  weight_decay: 0.0
+  beta1: 0.9
+  beta2: 0.999
+  eps: 1.0e-5
+  max_grad_norm: 0.5
+
+scheduler:
+  scheduler_type: linear
+  warmup_steps: 1
+  min_lr_ratio: 0.0333
+
+ppo:
+  rollout_len: 5
+  num_minibatches: 32
+  k_epochs: 4
+  clip_epsilon: 0.2
+  value_clip_epsilon: 0.2
+  value_coef: 0.5
+  entropy_coef: 0.01
+  entropy_coef_end: 0.01
+  gae_lambda: 0.95
+  gamma: 0.97
+  target_kl: 0.015
+  max_grad_norm: 0.5
+  state_dependent_log_std: true
+  action_squash: true
+  normalize_advantages: true
+
+data:
+  env_name: ant_ball_big_maze
+  backend: spring
+  num_envs: 1024
+  history_len: 32
+  episode_length: 1001
+  action_repeat: 1
+  normalize_obs: true
+  obs_clip: 10.0
+  # 0.01 for safety (no wave-1 data on this env).
+  reward_scaling: 0.01
+  env_kwargs:
+    dense_reward: true
+
+checkpoint:
+  save_dir: ./runs/probes/ant_ball_big_maze-attn_stu_mamba-d16
+  save_every: 98
+  keep_last: 250
+  keep_best: true
+  best_metric: eval/return_iqm
+
+partition:
+  mesh_shape: [1, 1]
+  axis_names: [data, model]
+
+eval:
+  eval_every_env_steps: 50000
+  num_eval_episodes: 32
+  deterministic_eval: true
+
+wandb:
+  enabled: false
+  mode: online
+  project: stj-rl-probes
+  tags: [ant_ball_big_maze, attn_stu_mamba, d16, probe, deep-dive]

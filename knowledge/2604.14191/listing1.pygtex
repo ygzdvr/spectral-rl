@@ -1,0 +1,31 @@
+\begin{Verbatim}[commandchars=\\\{\}]
+\PYG{c+c1}{\PYGZsh{} \PYGZhy{}\PYGZhy{}\PYGZhy{} modified pythia layer powered by hedge\PYGZhy{}mamba module \PYGZhy{}\PYGZhy{}\PYGZhy{} \PYGZsh{}}
+\PYG{k}{class} \PYG{n+nc}{HedgeMambaLayer}\PYG{p}{(}\PYG{n}{GPTNeoXLayer}\PYG{p}{):}
+    \PYG{k}{def} \PYG{n+nf+fm}{\PYGZus{}\PYGZus{}init\PYGZus{}\PYGZus{}}\PYG{p}{(}
+        \PYG{n+nb+bp}{self}\PYG{p}{,}
+        \PYG{n}{config}\PYG{p}{:} \PYG{n}{PretrainedConfig}\PYG{p}{,}
+    \PYG{p}{):}
+        \PYG{n+nb}{super}\PYG{p}{()}\PYG{o}{.}\PYG{n+nf+fm}{\PYGZus{}\PYGZus{}init\PYGZus{}\PYGZus{}}\PYG{p}{(}\PYG{n}{config}\PYG{p}{)}  \PYG{c+c1}{\PYGZsh{} standard pythia layer init}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{mixer\PYGZus{}config} \PYG{o}{=} \PYG{n}{mixer\PYGZus{}config}
+        \PYG{c+c1}{\PYGZsh{} overwrite attention module with mamba\PYGZhy{}mixer}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{attention} \PYG{o}{=} \PYG{n}{HedgeMambaMixer}\PYG{p}{(}\PYG{n}{config}\PYG{p}{)}
+
+    \PYG{k}{def} \PYG{n+nf}{forward}\PYG{p}{(}
+        \PYG{n+nb+bp}{self}\PYG{p}{,}
+        \PYG{n}{hidden\PYGZus{}states}\PYG{p}{:} \PYG{n}{torch}\PYG{o}{.}\PYG{n}{FloatTensor}\PYG{p}{,}
+        \PYG{n}{cache\PYGZus{}params}\PYG{p}{:} \PYG{n}{Optional}\PYG{p}{[}\PYG{n}{MambaCache}\PYG{p}{]} \PYG{o}{=} \PYG{k+kc}{None}\PYG{p}{,}
+    \PYG{p}{):}
+        \PYG{c+c1}{\PYGZsh{} attention stream}
+        \PYG{n}{attn\PYGZus{}output} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{input\PYGZus{}layernorm}\PYG{p}{(}\PYG{n}{hidden\PYGZus{}states}\PYG{p}{)}
+        \PYG{n}{attn\PYGZus{}output} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{attention}\PYG{p}{(}\PYG{n}{attn\PYGZus{}output}\PYG{p}{,} \PYG{n}{cache\PYGZus{}params}\PYG{o}{=}\PYG{n}{cache\PYGZus{}params}\PYG{p}{)}
+        \PYG{n}{attn\PYGZus{}output} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{post\PYGZus{}attention\PYGZus{}dropout}\PYG{p}{(}\PYG{n}{attn\PYGZus{}output}\PYG{p}{)}
+
+        \PYG{c+c1}{\PYGZsh{} mlp stream}
+        \PYG{n}{mlp\PYGZus{}output} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{mlp}\PYG{p}{(}\PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{post\PYGZus{}attention\PYGZus{}layernorm}\PYG{p}{(}\PYG{n}{hidden\PYGZus{}states}\PYG{p}{))}
+        \PYG{n}{mlp\PYGZus{}output} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{post\PYGZus{}mlp\PYGZus{}dropout}\PYG{p}{(}\PYG{n}{mlp\PYGZus{}output}\PYG{p}{)}
+
+        \PYG{c+c1}{\PYGZsh{} pythia layer with parallel MLP and attention streams}
+        \PYG{c+c1}{\PYGZsh{} pseudocode: x = x + attn(ln1(x)) + mlp(ln2(x))}
+        \PYG{n}{hidden\PYGZus{}states} \PYG{o}{=} \PYG{n}{hidden\PYGZus{}states} \PYG{o}{+} \PYG{n}{attn\PYGZus{}output} \PYG{o}{+} \PYG{n}{mlp\PYGZus{}output}
+        \PYG{k}{return} \PYG{n}{hidden\PYGZus{}states}
+\end{Verbatim}

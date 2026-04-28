@@ -1,0 +1,202 @@
+\section{Appendix}
+
+\subsection{Experimental Setup}
+\label{app:experimental_setup}
+
+All experiments detailed in \Cref{sec:empirical_validation} were conducted using hybrid models trained in mixed precision with Fully Sharded Data Parallel (FSDP) on a single node equipped with 8 NVIDIA H100 GPUs. We utilized activation checkpointing throughout to maximize memory efficiency. Optimization was performed using AdamW with $\beta_1 = 0.9$, $\beta_2 = 0.95$, and a weight decay of 0.1, alongside a global batch size of 128.
+
+For the learning rate schedule, we adopted the Warm-Stable-Decay (WSD) strategy \citep{minicpm} with a minimum learning rate of $1 \times 10^{-8}$. The warm-up and decay phases each comprised 10\% of the total training steps. Peak learning rates were set to $1 \times 10^{-4}$ for the Hidden-State Alignment stage and $1 \times 10^{-5}$ for Knowledge Distillation.
+
+Throughout all distillation stages, we utilized a balanced 50-50 mixture of Fineweb-edu \citep{fineweb-edu} and Finemath-4Plus \citep{finemath}, with input sequences packed to a length of 2048. In total, the distillation process consumed 12 billion tokens, demonstrating significant data efficiency compared to full pretraining.
+
+We also found that the effect of distilling from a larger teacher depends on how the student was produced. 
+In particular, Llama-3.2-1B \citep{llama} is itself distilled from a larger model, whereas Qwen-2.5-1B was pretrained from scratch. 
+This distinction provides useful guidance and may help explain why teacher size has little effect for Qwen-2.5-1B, but matters for Llama-3.2-1B. Accordingly, for Llama-3.2-1B we repeated the final distillation stage with two teachers—Llama-3.2-1B-Instruct and Llama-3.1-8B-Instruct—as in \citet{llamba}.
+
+For the same reason, we also distilled a full Transformer student from a full Transformer teacher, to verify that using the larger teacher does not introduce capabilities beyond those already present in the student’s original distillation pipeline.
+
+
+\subsection{Adapter Implementation}
+\label{app:adapter}
+
+The Adapter is a zero-parameter-overhead mechanism for integrating retained attention heads. It intervenes in the standard attention computation flow \textbf{between} the head concatenation and the final output projection.
+In a standard Transformer, attention heads are concatenated and immediately projected:
+\begin{equation*}
+\text{Output} = \text{Linear}(\text{Concat}(\text{Heads}))
+\end{equation*}
+In our hybrid architecture, we inject a parameter-free normalization step before this projection to align the attention distribution with the parallel SSM branch:
+\begin{equation*}
+\text{Output} = \text{Linear}(\text{Normalize}(\text{Concat}(\text{Heads}) \mid \text{SSM}_{\text{stats}}))
+\end{equation*}
+The linear layer (\texttt{out\_proj}) corresponds to the original attention output projection (simply moved after normalization), thus the Adapter introduces \textbf{no additional learnable parameters} compared to the original teacher architecture.
+\input{figures/adapter_code}
+
+
+\newpage
+\subsection{Retrieval Head Analysis}
+\label{subsec:kv_retrieval_analysis}
+
+We conduct a two-stage ablation study to understand where retrieval capabilities reside in both the teacher (Transformer) and the student (Hybrid).
+
+\subsubsection{Identifying Specialists in the Teacher}
+\label{subsubsec:teacher_heads}
+First, we isolate the specific attention heads responsible for retrieval in the teacher model (\textsc{Llama-3.2-1B}). By removing heads individually and measuring the drop in KV-Retrieval accuracy, we rank them by importance.
+As shown in \Cref{tab:kv_retrieval_comparison}, the top critical heads are not distributed uniformly; they cluster significantly in the upper layers (e.g., Layers 8--10). This distribution often overlaps with heads identified in prior work as critical for knowledge-heavy tasks like MMLU, suggesting a link between retrieval mechanisms and factual recall.
+
+\subsubsection{Verifying Delegation in the Student}
+\label{subsubsec:student_delegation}
+Next, we verify that this functionality persists after distillation into the \textsc{Hybrid-Llama} student. In this architecture, we retained the top-20 attention heads found above and converted the remaining 492 into SSM heads.
+\Cref{tab:kv_retrieval_hybrid} validates that the functional role is preserved: when we ablate the student's heads, \textbf{11 of the 20} retained attention heads prove critical for retrieval (causing accuracy to drop below 0.7). In contrast, only \textbf{5 of the 492} SSM heads show similar sensitivity. This confirms that the G\&A (Gather-and-Aggregate) functionality remains successfully localized within the small subset of attention heads, while the SSM components handle the bulk of general sequence modeling.
+
+\input{tables/kv_retrieval}
+
+
+\subsection{Memory Limits}
+\label{app:memory_limits}
+
+Modern inference workloads are increasingly bottlenecked by memory traffic rather than compute. To analyze this, we break down memory usage into two distinct categories:
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{State Memory (Constant):} Fixed-size hidden states maintained by SSM heads. This cost is paid upfront regardless of sequence length ($L$).
+    \item \textbf{KV-Cache Memory (Linear):} Key-Value pairs stored by Attention heads for every token. This cost grows linearly with $L$.
+\end{itemize}
+
+We define the total memory footprint \(M(L)\) for a sequence of length \(L\) as:
+\[
+M(L) = \underbrace{(N_{\text{SSM}} \times d_{\text{head}} \times d_{\text{state}} \times 2)}_{\text{State Memory (Bytes)}} + \underbrace{\left( N_{\text{KV}} \times d_{\text{head}} \times 2 \times 2 \times L \right)}_{\text{KV Memory (Bytes)}}
+\]
+where we assume \texttt{bfloat16} precision (2 bytes/element) and head dimension \(d_{\text{head}}=64\).
+Here \(N_{\text{SSM}}\) is the total number of SSM heads across layers.
+For attention, \(N_{\text{KV}}\) is the number of \emph{KV heads per layer} (it is \emph{not} summed over layers): under GQA,
+\(N_{\text{KV}} = N_{\text{attn}}/g\), where \(N_{\text{attn}}\) is the number of query heads and \(g\) is the group size.
+For example, \(N_{\text{attn}}=128\) with \(g=4\) gives \(N_{\text{KV}}=128/4=32\).
+
+\paragraph{Example Calculation: Retrieval-Aware model.}
+Our hybrid model replaces most attention heads with Mamba heads to reduce the linear growth factor. Summing across all layers, we utilize 492 SSM heads (state dim 8) and 10 Attention heads:
+\begin{align*}
+    \text{State} &= 492 \times 64 \times 8 \times 2 \text{ bytes} \approx \mathbf{492 \text{ KB}} \\
+    \text{KV}    &= 10 \times 64 \times 2 \times 2 \times L \text{ bytes} \approx \mathbf{2.5 L \text{ KB}}
+\end{align*}
+Thus, $M_{\text{HL}}(L) \approx 492 + 2.5 L \text{ (KB)}$.
+
+\Cref{tab:memory_breakdown} extends this breakdown to all baselines.
+
+\input{tables/memory_breakdown}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    
+    
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

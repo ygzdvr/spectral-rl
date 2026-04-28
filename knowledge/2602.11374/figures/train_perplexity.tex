@@ -1,0 +1,12 @@
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.99\textwidth]
+    {assets/train_perplexity_clean.png}
+    \caption{
+    \textbf{Perplexity during distillation reveals retrieval as the primary bottleneck.}
+    Perplexity is tracked over the first 5{,}000 training steps for hybrid models with varying numbers of retained G\&A heads.
+    Most of the perplexity reduction occurs with the first 10-20 heads---those ranked highest by retrieval importance---with diminishing returns beyond that. 
+    This confirms that retrieval is the dominant factor in early language modeling improvements and supports our core claim: targeted retention of retrieval heads is both necessary and sufficient for closing the performance gap.
+    }
+    \label{fig:train_perplexity}
+\end{figure*}

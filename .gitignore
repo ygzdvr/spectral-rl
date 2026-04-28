@@ -1,4 +1,5 @@
 .venv/
+.uv-cache/
 .pytest_cache/
 __pycache__/
 *.pyc
@@ -8,3 +9,4 @@ wandb/
 *.egg-info/
 .claude/worktrees/
 core.*
+JaxGCRL/

@@ -1,0 +1,207 @@
+% SIAM Shared Information Template
+% This is information that is shared between the main document and any
+% supplement. If no supplement is required, then this information can
+% be included directly in the main document.
+
+
+% Packages and macros go here
+
+\usepackage{lipsum}
+\usepackage{graphicx}
+% \usepackage[dvipsnames]{xcolor}
+
+% \usepackage{epstopdf}
+% \usepackage{algpseudocode}
+% \ifpdf
+%   \DeclareGraphicsExtensions{.eps,.pdf,.png,.jpg}
+% \else
+%   \DeclareGraphicsExtensions{.eps}
+% \fi
+
+% % % for header
+% % \usepackage{fancyhdr}
+% % \renewcommand{\chaptermark}[1]{\markboth{#1}{}}
+% % \renewcommand{\sectionmark}[1]{\markright{#1}}
+% % \pagestyle{fancy}
+% % \fancyhf{}
+% % \fancyhead[LE,RO]{\thepage}
+% % \fancyhead[LO]{\itshape\nouppercase{\rightmark}}
+% % \fancyhead[RE]{\itshape\nouppercase{\leftmark}}
+
+% % for quotations
+% \usepackage{epigraph}
+
+
+\usepackage{hyphenat}
+\hyphenation{par-al-leli-sa-tion  par-al-leli-sa-tions  dis-creti-sa-tion  dis-creti-sa-tions}
+\usepackage{amssymb, amsmath, amsfonts, amsopn, array, cases, stmaryrd}
+\usepackage{mathtools, xfrac, scalerel}
+\usepackage{empheq}
+\usepackage[makeroom]{cancel}
+\usepackage[export]{adjustbox}
+% \usepackage[nocompress]{cite}
+
+\usepackage{xspace}
+\usepackage[textsize=tiny]{todonotes}
+
+
+% maths command
+\newcommand*{\tran}{{\mkern-1.5mu\mathsf{T}}}      %transpose
+\newcommand*{\hermconj}{{\mathsf{H}}}              %Hermitian
+\newcommand*{\verteqiv}{\rotatebox{90}{$\,\equiv$}}
+\newcommand*{\opif}[2]{\underset{\scriptsize\mbox{${#2}$}}{#1}}
+\newcommand*{\equivto}[2]{\underset{\scriptstyle\overset{\mkern4mu\verteqiv}{#2}}{#1}}
+\newcommand*{\ubar}[1]{\text{\b{$#1$}}}
+\DeclarePairedDelimiter\jump{\llbracket}{\rrbracket}
+\DeclarePairedDelimiter\norm{\|}{\|}
+\DeclareMathAlphabet\mathbfcal{OMS}{cmsy}{b}{n}
+\DeclareMathOperator*{\comp}{\scalerel*{\bigcirc}{\sum\limits}}
+\DeclareMathOperator*{\vecconcat}{\scalerel*{\bigoplus}{\sum\limits}}
+\DeclareMathOperator*{\diag}{diag}
+\DeclareMathOperator*{\vecspan}{span}		% \span is a latex primitive
+\DeclareMathOperator*{\sym}{sym}
+\newcommand{\bigZero}[0]{\raisebox{-7pt}{\scalebox{2}{$0$}}}
+%\newcommand{\DM}{Diffusion Models\xspace}
+\newcommand{\DM}{Stable Diffusion Models\xspace}
+\newcommand{\tcb}{\textcolor{blue}}
+\newcommand{\tcr}{\textcolor{red}}
+\newcommand{\tes}{\textcolor{teal}}
+\newcommand{\cmmnt}[1]{}
+% - handy shortcuts
+\newcommand{\bb}[1]{{\boldsymbol{#1}}}
+\newcommand{\mc}[1]{{\mathcal{#1}}}
+
+
+% % fancy algorithms
+% \usepackage[linesnumbered, ruled, noresetcount, vlined]{algorithm2e}
+% \SetKwFor{Parfor}{parfor}{do}{}
+% \SetKwInput{kwInit}{Init}
+
+% \usepackage{parskip}
+
+
+
+% % fancy tables
+% \usepackage{multirow}
+% \usepackage{eqparbox}
+% \newcommand{\tableIndices}[2]{{% \indices{<rows>}{<columns>}
+%   \begin{array}{@{}r@{}}
+%     \scriptstyle #2\smash{\eqmakebox[ind]{$\scriptstyle\rightarrow$}} \\[-\jot]  
+%     \scriptstyle #1\smash{\eqmakebox[ind]{$\scriptstyle\downarrow$}}
+%   \end{array}}}
+% \newcommand\TopSp{\rule{0pt}{2.6ex}}         % = `top' strut
+% \newcommand\BotSp{\rule[-0.9ex]{0pt}{0pt}}   % = `bottom' strut
+% % \usepackage[math]{cellspace}                 % add minimum vertical spacing
+% % \setlength\cellspacetoplimit{20pt}
+% % \setlength\cellspacebottomlimit{20pt}
+% % - fancy table cell colours
+% \usepackage{colortbl}
+% \newcommand{\clgray}{{\cellcolor[rgb]{0.90,0.90,0.90}}}
+% \newcommand{\cngray}{{\cellcolor[rgb]{0.75,0.75,0.75}}}
+% \newcommand{\cdgray}{{\cellcolor[rgb]{0.60,0.60,0.60}}}
+
+
+
+% for fancy graphics
+\usepackage{tikz,tikz-3dplot}
+\usepackage{pgfplots,pgfplotstable}
+\usepgfplotslibrary{patchplots,colorbrewer,fillbetween,units}
+\pgfplotsset{compat=1.8}
+\usepackage{arydshln,subcaption}
+\usetikzlibrary{math, matrix, fadings, shapes, calc, fit, backgrounds, arrows,arrows.meta, decorations.pathreplacing, decorations.markings, positioning}
+\usepackage{listofitems,siunitx,enumerate,tabu}
+\pgfdeclarelayer{background}
+\pgfdeclarelayer{foreground}
+\pgfsetlayers{background,main,foreground}   %% some additional layers for demo
+% this was used to generate the pdf pics using tikz in the first place
+% \pgfkeys{
+%     /tikz/external/mode=list and make
+% }
+% % just remember to run:
+% % make -f main.makefile
+% % a couple of times via terminal afterwards, so that the pics are generated and the references resolved
+
+
+
+% % % Add a serial/Oxford comma by default.
+% % \newcommand{\creflastconjunction}{, and~}
+
+% % Used for creating new theorem and remark environments
+% \usepackage{amsthm}
+% \newtheorem{theorem}{Theorem}[section]
+% \newtheorem{lemma}[theorem]{Lemma}
+% \newtheorem{corollary}[theorem]{Corollary}
+% \newtheorem{prop}[theorem]{Proposition}
+% \theoremstyle{remark}
+% \newtheorem{remark}{Remark}
+% \theoremstyle{definition}
+% \newtheorem{definition}{Definition}[section]
+
+
+% % fancy references
+% \usepackage[hyphens]{url}
+\usepackage{hyperref}
+\hypersetup{
+  colorlinks,
+  linkcolor={blue!50!black},
+  citecolor={blue!50!black},
+  urlcolor=black,
+  breaklinks=true
+}
+\usepackage{cleveref}
+\usepackage{enumitem}
+\newlist{problems}{enumerate}{1}
+\setlist[problems,1]{
+    label={\textbf{Problem~\arabic*}},
+    ref=\arabic*, % if to be used with \cref, don't provide label string or parentheses
+    wide, labelindent=\parindent, itemsep=\parskip} 
+\creflabelformat{problemsi}{#2\textup{#1}#3} % note presence of parentheses
+\crefname{problemsi}{problem}{problems} % singular and plural forms of text labels
+\Crefname{problemsi}{Problem}{Problems}
+\crefname{enumi}{Problem}{Problems}     % let the label in the enumerate list name the labels?
+\newlist{steps}{enumerate}{1}
+\setlist[steps,1]{
+    label={\textbf{Step~\arabic*}},
+    ref=\arabic*, % if to be used with \cref, don't provide label string or parentheses
+    wide, labelindent=\parindent, itemsep=\parskip} 
+\creflabelformat{stepsi}{#2\textup{#1}#3} % note presence of parentheses
+\crefname{stepsi}{step}{steps} % singular and plural forms of text labels
+\Crefname{stepsi}{step}{steps}
+\crefname{enumi}{Step}{Steps}     % let the label in the enumerate list name the labels?
+
+\crefformat{equation}{(#2#1#3)} %to strip "eq."
+
+% \crefname{chapter}{Chap.}{Chap.}
+% \Crefname{chapter}{Chapter}{Chapters}
+\crefname{section}{Sec.}{Sec.}
+\Crefname{section}{Section}{Sections}
+\crefname{appendix}{App.}{App.}
+\Crefname{appendix}{Appendix}{Appendices}
+\crefname{table}{Tab.}{Tab.}
+\Crefname{table}{Table}{Tables}
+\crefname{figure}{Fig.}{Fig.}
+\Crefname{figure}{Figure}{Figures}
+\crefname{algorithm}{Alg.}{Alg.}
+\Crefname{algorithm}{Algorithm}{Algorithms}
+\crefname{listing}{Lst.}{Lst.}
+\Crefname{listing}{Listing}{Listings}
+% \crefname{theorem}{Thm.}{Thm.}
+% \Crefname{theorem}{Theorem}{Theorems}
+% \crefname{remark}{Rmk.}{Rmk.}
+% \Crefname{remark}{Remark}{Remarks}
+% \Crefname{ALC@unique}{Line}{Lines}
+% \newcounter{myalg}
+% \AtBeginEnvironment{algorithmic}{\refstepcounter{myalg}}
+% \makeatletter
+% \@addtoreset{ALC@unique}{myalg}
+% \makeatother
+
+
+
+\newcommand{\jacof}[1]{J_{#1}}
+\newcommand{\method}{{DeepPCR}\xspace}
+
+%%% Local Variables: 
+%%% mode:latex
+%%% TeX-master: "ex_article"
+%%% End: 

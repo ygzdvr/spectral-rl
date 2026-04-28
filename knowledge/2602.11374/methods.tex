@@ -1,0 +1,31 @@
+\input{tables/performance_comparison}
+
+\section{Methods}
+\label{sec:methods}
+
+Our contribution is a novel architectural selection method that constructs efficient hybrid models by strictly preserving the attention heads responsible for the G\&A mechanism. Unlike prior hybrids that retain attention layers at fixed intervals (e.g., every $n$-th layer), our approach is targeted.
+Our method consists of two main steps: identifying retrieval-critical heads and constructing a hybrid architecture around them. Once constructed, we train the model using a modified version of the MOHAWK framework.
+
+\subsection{Step 1: Identifying G\&A Heads via Ablation}
+The first step is to isolate the specific attention heads in the teacher model that perform Gather-and-Aggregate operations. We assume that heads critical for G\&A will exhibit high sensitivity during retrieval tasks.
+Following \citet{gather_and_aggregate}, we employ a synthetic Key-Value (KV) retrieval task on the pretrained Transformer teacher. We systematically ablate each attention head in the teacher model individually (masking its output to zero) and measure the resulting drop in accuracy on the synthetic task.
+We rank all heads by their ``retrieval importance score,'' defined as the magnitude of the performance drop when ablated. This provides a sorted list of heads, from most to least critical for in-context retrieval.
+
+\subsection{Step 2: Hybrid Model Construction}
+\label{subsec:architecture}
+Given the per-head ranking from Step~1, we construct a student that \emph{retains} only the top-$k$ attention heads, where $k$ is a user-chosen budget controlling the attention footprint; in practice, we find that retaining a small number of heads (often 10--20) captures most of the gains, while larger $k$ mainly increases memory overhead.
+
+The student preserves the teacher’s depth and MLPs, but modifies the mixing layers as follows:
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Retained heads:} The top-$k$ attention heads are kept unchanged (including their $Q,K,V$ and output projections).
+    \item \textbf{Replaced heads:} All remaining heads are replaced by a \texttt{DiscreteMamba2} component \citep{mohawk} with a state dimension matching the original head dimension.
+\end{itemize}
+
+This yields heterogeneous layers: 
+some layers become pure SSM (if none of their heads fall in the top-$k$), while others become hybrids that run attention and SSM in parallel (see \Cref{fig:placement}).
+For example, with $k{=}20$, Llama-3.2-1B-Instruct retains three heads in each of \texttt{L\{0,8,10\}}, two heads in each of \texttt{L\{4,5,7\}}, and one head in each of \texttt{L\{1,3,6,9,11\}} (see \Cref{tab:kv_retrieval_comparison}).
+
+\paragraph{Feature Alignment.}
+We combine the retained attention heads and the new SSM components within a standard multi-head layout. Given the block input, we split its feature dimension into head-sized chunks (one chunk per head). Chunks assigned to retained heads are processed by their original attention operators, while all other chunks are processed by \texttt{DiscreteMamba2} modules with the same head dimension. We then concatenate the per-head outputs and apply the usual output projection, producing a single mixing output with the same interface as the teacher.
+
+To reduce distributional mismatch between the attention and SSM outputs before concatenation, we apply a parameter-free LayerNorm to the attention outputs, rescaling them to match the mean and variance of the SSM outputs. This stabilizes their combination in the residual stream without introducing additional learned parameters (see \Cref{fig:architecture_adapter} and \Cref{app:adapter}).

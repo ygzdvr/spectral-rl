@@ -1,0 +1,35 @@
+\section{Related Work} \label{sec:related_works}
+
+\paragraph{Hybrid Language Models.} Transformer-based language models \citep{vaswani2023attention,llama} remain the foundation of modern language modeling due to their scalability and empirical performance; however, their quadratic computational complexity makes them prohibitively expensive for long sequences. Recurrent models, such as state-space models (SSMs) \citep{mamba1,mamba2}, offer an efficient alternative with linear time complexity, yet they typically incur a performance gap compared to full Transformers. 
+To bridge the divide between SSM efficiency and Transformer performance, several hybrid architectures have been proposed \citep{jamba2024,hymba,zamba2}. For instance, \citet{zamba2} employs shared attention layers across blocks to reduce parameter counts, whereas \citet{hymba} combines quadratic and sliding-window attention with SSMs in a fixed 1:5 ratio.
+While these designs mitigate the memory-bandwidth bottlenecks of full Transformers, they typically place attention using fixed, layer-level patterns---e.g., a predetermined attention–SSM mixing ratio or a fixed interleaving of attention and SSM blocks. As a result, they may allocate attention capacity inefficiently, retaining more attention heads (and incurring higher costs) than necessary to preserve performance.
+
+\paragraph{The Retrieval Gap in SSMs.} A growing body of work has identified in-context retrieval as the primary differentiator between Transformer and SSM performance \citep{zoology,repeat_after_me,mamba_icl,gather_and_aggregate}. \citet{wen2024rnnstransformersyetkey} highlight SSM weaknesses in associative recall, while \citet{repeat_after_me} provide theoretical evidence that SSMs struggle with precise copying operations. 
+Crucially, \citet{gather_and_aggregate} localized this limitation, attributing the performance gap to a small subset of ``Gather-and-Aggregate'' attention heads. This insight suggests that the retrieval gap is not a holistic failure of the architecture, but a specific functional deficit. Our work operationalizes this finding by preserving only those specific heads essential for full-context retrieval, replacing the remainder with SSM heads for efficient modeling.
+
+\paragraph{Distillation for Hybrid models.} Distillation has become a key technique for initializing hybrid models from pretrained Transformers \citep{thinkingslowfast,m1,llamba}. \citet{mamballama} utilize the State-Space Duality (SSD) framework \citep{mamba2} to reuse linear projection weights; concurrently, \citet{mohawk} propose a multi-stage pipeline involving matrix orientation and hidden-state alignment. 
+However, existing literature largely focuses on the \textit{method} of weight transfer (how to distill) rather than the \textit{architecture design} (what to distill into). These approaches typically assume a predetermined student architecture with fixed attention patterns. There remains limited exploration into using the teacher's internal structure to inform the student's design, specifically by identifying and preserving functional components during the distillation process.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

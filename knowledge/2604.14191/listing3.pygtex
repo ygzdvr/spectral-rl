@@ -1,0 +1,26 @@
+\begin{Verbatim}[commandchars=\\\{\}]
+\PYG{c+c1}{\PYGZsh{} \PYGZhy{}\PYGZhy{}\PYGZhy{} hedgehog projection module \PYGZhy{}\PYGZhy{}\PYGZhy{} \PYGZsh{}}
+\PYG{k}{class} \PYG{n+nc}{HedgehogProjection}\PYG{p}{(}\PYG{n}{nn}\PYG{o}{.}\PYG{n}{Module}\PYG{p}{):}
+    \PYG{k}{def} \PYG{n+nf+fm}{\PYGZus{}\PYGZus{}init\PYGZus{}\PYGZus{}}\PYG{p}{(}\PYG{n+nb+bp}{self}\PYG{p}{,} \PYG{n}{config}\PYG{p}{,} \PYG{n}{head\PYGZus{}size}\PYG{p}{,} \PYG{n}{bias}\PYG{o}{=}\PYG{k+kc}{True}\PYG{p}{):}
+        \PYG{n+nb}{super}\PYG{p}{()}\PYG{o}{.}\PYG{n+nf+fm}{\PYGZus{}\PYGZus{}init\PYGZus{}\PYGZus{}}\PYG{p}{()}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{config} \PYG{o}{=} \PYG{n}{config}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{phi} \PYG{o}{=} \PYG{n}{nn}\PYG{o}{.}\PYG{n}{Linear}\PYG{p}{(}\PYG{n}{head\PYGZus{}size}\PYG{p}{,} \PYG{n}{head\PYGZus{}size}\PYG{p}{,} \PYG{n}{bias}\PYG{o}{=}\PYG{n}{bias}\PYG{p}{)}
+
+    \PYG{k}{def} \PYG{n+nf}{forward}\PYG{p}{(}\PYG{n+nb+bp}{self}\PYG{p}{,} \PYG{n}{x}\PYG{p}{:} \PYG{n}{torch}\PYG{o}{.}\PYG{n}{Tensor}\PYG{p}{)} \PYG{o}{\PYGZhy{}\PYGZgt{}} \PYG{n}{torch}\PYG{o}{.}\PYG{n}{Tensor}\PYG{p}{:}
+        \PYG{c+c1}{\PYGZsh{} x.shape: [B, S, H, D]}
+        \PYG{c+c1}{\PYGZsh{}}
+        \PYG{c+c1}{\PYGZsh{} B: batch size}
+        \PYG{c+c1}{\PYGZsh{} H: number of heads}
+        \PYG{c+c1}{\PYGZsh{} S: sequence length}
+        \PYG{c+c1}{\PYGZsh{} D: per head embedding size}
+        \PYG{n}{x} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{phi}\PYG{p}{(}\PYG{n}{x}\PYG{p}{)}
+
+        \PYG{c+c1}{\PYGZsh{} negative mapping enabled as in hedgehog}
+        \PYG{n}{x} \PYG{o}{=} \PYG{n}{torch}\PYG{o}{.}\PYG{n}{cat}\PYG{p}{([}\PYG{n}{x}\PYG{p}{,} \PYG{o}{\PYGZhy{}}\PYG{n}{x}\PYG{p}{],} \PYG{n}{dim}\PYG{o}{=\PYGZhy{}}\PYG{l+m+mi}{1}\PYG{p}{)}  \PYG{c+c1}{\PYGZsh{} [B, H, S, 2D]}
+
+        \PYG{c+c1}{\PYGZsh{} NOTE: we use softmax as activation function here instead of}
+        \PYG{c+c1}{\PYGZsh{} default exponential following hedgehog paper appendix to}
+        \PYG{c+c1}{\PYGZsh{} avoid numerical overflows; softmax is applied on embedding}
+        \PYG{c+c1}{\PYGZsh{} dimension here NOT sequence length as in standard softmax attention}
+        \PYG{k}{return} \PYG{n}{x}\PYG{o}{.}\PYG{n}{softmax}\PYG{p}{(}\PYG{n}{dim}\PYG{o}{=\PYGZhy{}}\PYG{l+m+mi}{1}\PYG{p}{)}
+\end{Verbatim}

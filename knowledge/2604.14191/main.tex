@@ -1,0 +1,670 @@
+\documentclass{applemlr}
+
+% Optional math commands from https://github.com/goodfeli/dlbook_notation.
+\input{iclr2026/math_commands}
+
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+% \usepackage[table, dvipsnames]{xcolor} #->already loaded by applemlr
+  
+
+\usepackage{wrapfig}
+\usepackage{multirow}
+\usepackage{multicol}
+\usepackage{rotating}
+\usepackage[frozencache,cachedir=.]{minted}
+\usemintedstyle{colorful}
+% \usemintedstyle{vs}
+
+\input{shared}
+
+% \usepackage{unicode-math}
+
+
+\usepackage{bbding} 
+\usepackage[weather]{ifsym}
+\usepackage{soul}
+\sethlcolor{gray!20}
+\newcommand{\band}{\rowcolor{gray!20}}
+\newcolumntype{C}{>{\centering}p{5em}}
+
+
+% \usepackage[numbers,sort&compress]{natbib}
+% \let\citep\cite
+
+\usepackage{hyperref}
+\usepackage{url}
+
+
+\usepackage[most]{tcolorbox}
+\input{iclr2026/applecolors}
+\newtcolorbox{summarybox}
+{
+colback=AppleBlue!5,
+colframe=AppleBlue5!90!black,
+fonttitle=\bfseries,
+title=Summary}
+
+
+
+\title{Attention to Mamba:\\
+A Recipe for Cross-Architecture Distillation}
+
+
+
+\author{Abhinav Moudgil$^{\dagger*}$}
+\author{Ningyuan Huang$^{\ddagger*}$}
+\author{Eeshan Gunesh Dhekane}
+\author{Pau Rodr\'iguez}
+\author{Luca Zappella}
+\author{Federico Danieli}
+
+\affiliation{Apple, $^{\dagger}$MILA Research Institute, $^{\ddagger}$Flat Iron Institute, $^*$Work done during Apple internship}
+
+\abstract{
+State Space Models (SSMs) such as Mamba have become a popular alternative to Transformer models, due to their reduced memory consumption and higher throughput at generation compared to their Attention-based counterparts. On the other hand, the community has built up a considerable body of knowledge on how to train Transformers, and many pretrained Transformer models are readily available. 
+To facilitate the adoption of SSMs while leveraging existing pretrained Transformers, we aim to identify an effective recipe to distill an Attention-based model into a Mamba-like architecture. In prior work on cross-architecture distillation, however, it has been shown that a na\"ive distillation procedure from Transformers to Mamba fails to preserve the original teacher performance, a limitation often overcome with hybrid solutions combining Attention and SSM blocks.
+The key argument from our work is that, by equipping Mamba with a principled initialization, we can recover an overall better recipe for cross-architectural distillation. To this end, we propose a principled two-stage approach: first, we distill knowledge from a traditional Transformer into a linearized version of Attention, using an adaptation of the \emph{kernel trick}. Then, we distill the linearized version into an adapted Mamba model that does not use any Attention block.
+Overall, the distilled Mamba model is able to preserve the original Pythia-1B Transformer performance in downstream tasks, maintaining a perplexity of 14.11 close to the teacher's 13.86. To show the efficacy of our recipe, we conduct thorough ablations at 1B scale with 10B tokens varying sequence mixer architecture, scaling analysis on model sizes and total distillation tokens, and a sensitivity analysis on tokens allocation between stages.
+}
+
+
+
+\metadata[Correspondence]{\sffamily Abhinav Moudgil: \url{abhinavmoudgil95@gmail.com}}
+\date{\sffamily\today}
+
+\begin{document}
+
+
+\maketitle
+
+
+\section{Introduction and Motivation}
+Much of the development of natural language processing over the last decade can be directly attributed to the effectiveness of the Attention mechanism \citep{bahdanau2015neural, vaswani2017attention} in generating rich, context-aware tokens representations, and unlocking parallel training. The power of Attention, however, comes at a computational cost scaling quadratically in the length of the input sequence $L$. The attempt to curb this requirement has triggered the development of a number of alternatives to Attention, which could retain linear complexity in $L$. Among these, some of the most successful are Linear Attention \citep{katharopoulos2020transformers}, RWKV \citep{peng2023rwkvreinventingrnnstransformer}, and State-Space Models (SSMs), particularly represented by Mamba \citep{gu2023mamba,dao2024transformers}.
+
+On the one hand, the promise of faster inference times and reduced memory requirements provided by linear alternatives to Attention is undoubtedly appealing; on the other, their performance on downstream tasks still tends to fall short of that of Transformers, especially at scale. At the same time, research on Transformers is more mature, with a larger number of models available \citep{wolf-etal-2020-transformers}, and considerable computational resources already spent into pretraining said models \citep{castano2024huggingface}.
+In light of this, instead of training SSMs from scratch, a promising direction is distillation \citep{hinton2015distillingknowledgeneuralnetwork}, which allows to directly leverage the knowledge embedded in readily-available pretrained Transformer models.
+Na\"ive direct distillation between Transformer and Mamba architectures, however, has shown to be challenging \citep{wang2024mamballamadistillingaccelerating,bick2024transformers}, and often failing to preserve teacher performance.
+In our work, we identify a critical missing piece: architectural alignment through principled initialization. Rather than forcing knowledge transfer across fundamentally different computational paradigms, we propose a two-stage bridging strategy (illustrated in \cref{fig::schematics_stages}) that exploits the mathematical connections between sequence mixers. We first distill standard Softmax Attention into Linear Attention, building up on the Hedgehog approach illustrated in \citet{zhang2024hedgehog}. This is grounded in an application of the \emph{kernel trick}, whereby the exponentials in the Attention scores computation are approximated by scalar products of specific features. The Linear Attention weights recovered after this first step are then used as an initialization for the Mamba parameters, and the whole model is further fine-tuned.
+The recipe is designed to guarantee effective knowledge transfer while limiting training cost to a fraction of the one used in pretraining the teacher Transformer. As teacher models, we consider the family of pretrained Pythia Transformers \citep{biderman2023pythia}, which we distill on an SSM-adaptation of their architecture. For the distillation procedure, we use data from the OpenWebText dataset \citep{Gokaslan2019OpenWeb}. The performance of our distillation recipe is measured both in terms of sheer perplexity, and on effectiveness on downstream tasks from \texttt{lm-eval-harness} \citep{eval-harness}. Our approach retains most of the teacher model's performance: for 1B models, the student reaches a perplexity of 14.11 (from the teacher's 13.86), with good overall scores on downstream tasks. We further establish the robustness of our approach through ablations over student architecture components, a scaling analysis on model size and total distillation tokens, and a sensitivity analysis on the token budget allocation between stages.
+
+\paragraph{Contributions} Overall, the main contributions from our work are two-fold:
+\begin{itemize}
+    \item We propose a novel method for cross-architecture distillation from a Transformer to a Mamba model. The method composes of two stages, whereby distillation is performed first from Attention to Linear Attention, and then onto Mamba, with the goal of favoring knowledge transfer between the two architectures.
+    \item We evaluate the method effectiveness via extensive ablation, scaling and sensitivity studies. These are aimed both at refining the details of our distillation procedure, as well as verifying its robustness with respect to the available distillation budget.
+\end{itemize}
+
+
+
+\begin{figure}[t!]
+    \centering
+    % \input{neurips2025/tikz_figs/schematics_arch}
+    \includegraphics[width=\linewidth,trim={0cm 0cm 0cm 0cm},clip]{neurips2025/img/teaser-v5.pdf}
+    % \includegraphics[width=\linewidth,trim={4cm 4cm 4cm 4cm},clip]{img/archs.pdf}
+\caption{We propose a two-stage recipe to distill quadratic Softmax Attention (green) in a Transformer layer to a subquadratic Mamba-based Mixer module. Our sequence mixer (HedgeMamba) is a hybrid of a learned linear Attention (Hedgehog~\citep{zhang2024hedgehog} in blue) and Mamba~\cite{gu2023mamba} (yellow). Note that we keep the rest of the Transformer layer as it is from the teacher model (grey); we only swap Softmax Attention with our proposed HedgeMamba mixer.}
+% \caption{Softmax Attention (green) can be viewed as an approximate combination of hedgehog linear Attention (blue) and mamba mixer (yellow). \tcr{Refine the caption; in case you didn't notice: green = blue + yellow in color space!}
+% \tcr{Love the schematics style (and the color mix :) ), but the original goal of this section was to highlight the split MLP + sequence mixers, and what parts correspond to what in Transformers vs Mamba. The conv+SSM part of mamba would correspond to Attention, while the gate branch would correspond to the MLP branch in Attention (sorta). Here you're teasing what we're doing in the second stage, ie split Attention}~\tcp{AM: The original figure was redrawing Attention and mamba which is prior work, so it wasn't clear what we are doing in this paper. Hence for first figure, I  highlighted/teased our key novelty and main point of the paper. I don't mind dumping mamba and Transformer schematics to appendix for better understanding.}}
+% \caption{Schematics of components for one block of a Pythia (left) and a Mamba (right) models. Highlighted in yellow are the components responsible for sequence-wise feature mixing in both architectures. \tcr{Refer to the schematics throughout the stage descriptions.}}
+\label{fig::schematics_attn}
+\end{figure}
+
+
+\subsection{Previous work}
+
+\paragraph{Attention linearization} Attention linearization techniques aim at simplifying the operations involved in the assembly and/or application of the Attention matrix, so that their computational complexity scales \emph{linearly} (rather than \emph{quadratically}) with the sequence length. Some methods proposed in the literature achieve this by directly modifying the structure of the Attention matrix, either by sparsifying it \citep{beltagy2020longformerlongdocumenttransformer,zaheer2021bigbirdtransformerslonger} or by reducing it to low-rank \citep{wang2020linformer,xiong2021nystromformer}. Most relevant for our work is a different approach, namely kernel-based Attention linearization \citep{katharopoulos2020transformers, choromanski2022rethinkingattentionperformers, peng2023rwkvreinventingrnnstransformer,qin2022cosformerrethinkingsoftmaxattention,peng2021randomfeatureattention}. This line of research interprets the positive semi-definite Attention matrix as a kernel application, which gets decomposed as dot products of feature vectors in high-dimensional space. Effectively, this allows to reduce Attention to a Recurrent Neural Network (RNN) application. The kernel-based approach is hence of particular relevance to us as it helps bridging the gap between our two targets architectures, namely Transformers and Mamba: the latter can in fact be interpreted as a specific RNN instantiation.
+
+% The attempt to reduce the quadratic complexity of vanilla Attention has driven the research effort towards finding a number of more efficient alternatives. One approach consists in targeting directly the structure of the Attention matrix, increasing its sparsity to render its application linear. As main representatives of this class we find, among others, \cite{beltagy2020longformerlongdocumenttransformer,zaheer2021bigbirdtransformerslonger}. \tcr{Nor particularly happy about these cites, consider dropping the sparse-attention discussion altogether}
+% Another approach, which we more closely relate to in our work, consists instead in simplifying the operations involved in the application of Attention, to reduce them to those akin to an RNN. In particular, we highlight \cite{peng2023rwkvreinventingrnnstransformer,choromanski2022rethinkingattentionperformers}, and the work which provides the main theoretical underpinning of our approach, \cite{katharopoulos2020transformers} \tcr{more, more, more!}. 
+
+\paragraph{State-Space Models} State-Space Models are a specialization of RNNs relying on recurrence formulas which are purely linear in the hidden state. Imposing linearity has the advantage of rendering the computation of the recurrence relationship parallelizable along the input sequence during training, thus overcoming one of the main limitations of classical RNNs. The line of research analyzing the properties of SSMs has been particularly active \citep{gu2020hipporecurrentmemoryoptimal,gu2022efficientlymodelinglongsequences,gu2022parameterizationinitializationdiagonalstate,cirone2025theoreticalfoundationsdeepselective}, eventually producing the Mamba architecture \citep{gu2023mamba}, which has gained particular traction as a Transformer alternative.
+More recently, \citet{dao2024transformers} has drawn a direct connection between Mamba and Linear Attention (equipped with a learnable causal mask). This, together with the performance showcased by Mamba, acts as main motivation for using the Mamba architecture as a representative for Linear Attention alternatives, and for adopting it in our student model definition.
+
+
+\paragraph{Cross-architecture distillation}
+Knowledge Distillation \citep{hinton2015distillingknowledgeneuralnetwork} is an established method for efficiently leveraging the knowledge embedded in an already-trained \emph{teacher} model in order to accelerate the training of a \emph{student} model, with a history of successful applications \citep{Gou2021,yang2024surveyKDLLMs, mansourian2025surveyKD, busbridge2025distillationscalinglaws}. 
+While the focus of most of the available literature is on distilling a teacher into a (generally smaller) student of the same model class, in our work we are interested in distilling across two \emph{different} architectures, with the purpose of reducing the computational complexity of Attention.
+The literature on quadratic-to-linear Attention distillation is much less developed in this sense, but the rise of Linear alternatives to Attention has recently sparkled interest in this specific area. For example, Scavenging Hyena \citep{ralambomihanta2024scavenginghyenadistillingtransformers} distilled a Transformer model into a Hyena model \citep{poli2023hyena} (but only for small scales $<$70M); SUPRA replaced softmax Attention directly with a linear application \citep{mercat2024linearizinglargelanguagemodels}; \citet{wang2024mamballamadistillingaccelerating} proposed distillation techniques for creating efficient hybrid Transformer-Mamba models; \citet{mao2022finetuningpretrainedtransformersdecaying} simplifies distillation onto decaying fast weights, and \citep{he2025jointfinetuningconversionpretrained} studies cross-architecture alignment strategies. More recently, MOHAWK \citep{bick2024transformers,bick2025llambascalingdistilledrecurrent} has attempted Transformer-to-Mamba distillation, proposing a three-stage recipe where the output of Attention and the SSM are progressively aligned before finetuning. 
+A direct quantitative comparison with MOHAWK is confounded by fundamental differences in the underlying model architectures (our work is based on Pythia, while MOHAWK utilizes Phi as backbone), and the training sets (importantly, MOHAWK uses C4 which includes Book3, a dataset known to contain copyrighted material). However, a qualitative comparison of the methodologies is instructive. Both approaches aim to harness the expressivity of Mamba-like models, but differ significantly in their design and complexity. MOHAWK employs a complex three-stage training pipeline with distinct objectives and frozen modules for each stage. By contrast, our method proposes a two-stage recipe, theoretically grounded in the functional analogies between Transformers and SSMs, offering a more direct and computationally streamlined approach.
+%LZ I removed this (see comment)
+%In our work we take the best from both approaches: like in LoLCATs, we follow a principled method to perform Attention linearization (but relying on simpler components); like in MOHAWK, we aim to utilize the superior expressivity demonstrated by Mamba (but using a theoretically grounded distillation approach).
+%LZ proposal instead of the sentence above
+Also relevant is LoLCATs \citep{zhang2025lolcatslowranklinearizinglarge}, which builds upon ideas from Hedgehog \citep{kasai2021finetuningpretrainedtransformersrnns, zhang2024hedgehog} (where softmax Attention is approximated via a learnable linear kernel) and aims at improving the architecture expressivity equipping it with windowed Attention and LoRA finetuning \citep{hu2021loralowrankadaptationlarge}. 
+While our work also builds on Hedgehog, LoLCats is unsuitable for direct comparison due scale differences and its instruction-finetuning loss, which cannot be applied to our pretraining-style setting.
+
+% Similarly to our goal, also \citet{wang2024mamballamadistillingaccelerating,bick2024transformers} investigated distillation into a Mamba architecture \tcr{but only consider hybrid Mamba-Transformer, with significant loss if pure Mamba / we follow a different recipe}. To our knowledge, the closest line of research to our approach is given by the Hedgehog method \cite{zhang2024hedgehog}. Hedgehog aims at directly approximating Softmax Attention via a learnable Linear Attention equivalent, building up on \cite{katharopoulos2020transformers}.
+% In our work, we directly leverage and expand this methodology, further improving Linearized Attention expressivity taking elements from the Mamba architecture. \tcr{As we show in our paper, following this principled approach results in better performance than pure distillation as proposed by... CITE Lolcats and mohawk?} \tes{T: A somewhat relevant recent work by Gu \cite{bick2025understandingskillgaprecurrent}: they conducted hybrid model distillation (Sec 5.4), and show that keeping a few crucial Attention layers while distilling the rest to SSMs can boost MMLU accuracy. If possible, perhaps worth commenting our principled approach is more suitable for generic knowledge distillation (whereas other recipes could work for task-specific distillation?)}
+
+
+% \subsection{Motivation}
+% \begin{itemize}
+%     \item Improve inference/speed throughput of already-existing Transformer-based archs, without having to re-train from scratch
+%     \item Extension to longer context lengths?
+%     \item Study differences in architecture representation power?
+% \end{itemize}
+% \subsection{Previous work}
+% \begin{itemize}
+%     \item General literature on distillation
+%     \item Specific literature on cross-architecture distillation (Hyena main competitor, Sasha?)
+%         \begin{itemize}
+%             \item Transformers to SSMs: Distilling Quadratic Knowledge to Subquadratic Models (https://arxiv.org/pdf/2408.10189)
+%             \item The Mamba in the Llama: Distilling and Accelerating Hybrid Models (https://arxiv.org/abs//2408.15237)
+%         \end{itemize}
+%     \item Distillation of Attention onto linear alternatives of Attention (Hedgehog, RWKV)
+% \end{itemize}
+
+% \subsection{Our Contribution}
+
+% Highlight the rationale behind single-layer experiments: nail down the recipe to best distill the mixer block
+
+
+\section{Preliminaries}
+\label{sec:prelims}
+In this section, we provide an overview of the target architectures for our distillation procedure, namely Transformer as teacher model and Mamba as SSM student model. We also highlight the connection between linearized forms of Attention and Mamba, which we leverage in developing our distillation recipe, as detailed in \cref{sec:recipe}.
+
+\subsection{Description of target architectures}
+As representatives for the Transformer architecture, we consider models from the Pythia suite \citep{biderman2023pythia}. The suite contains publicly available models ranging in scale from 14M to 12B parameters, consistently trained following the same recipe. As target student model, we choose the Mamba architecture \citep{gu2023mamba,dao2024transformers} which arguably represents the current state-of-the-art in SSM performance. For reference, schematics of the two architectures are provided in \cref{fig::schematics}. It is worth pointing out that Mamba has been trained with the same tokenizer as Pythia, and for a similar number of steps.
+
+At the highest level of abstraction, both the Transformer and Mamba architectures share a similar structure, which consists of interweaving two types of modules: one responsible for mixing tokens within a sequence (also called \emph{sequence mixer}), the other for mixing components of each individual token embedding (generally performed by an MLP). Arguably, the most significant difference lies in the way the sequence mixing is performed in the two architectures, as described next.
+
+
+
+
+\paragraph{Attention}
+In the case of Transformers, it is the Self-Attention mechanism that is responsible for mixing the tokens embeddings sequence-wise. Its action on an input sequence $\mX\in\mathbb{R}^{L \times d}$ (with $L$ being the sequence length, and $d$ the embedding dimension) is represented as
+\begin{equation}
+    \mY_{\text{Attn}} \coloneqq \mA_{\text{Attn}}\mV,\qquad\text{with}\qquad
+    \mA_{\text{Attn}}\coloneqq\softmax\left(\frac{\mQ\mK^\tran}{\sqrt{d}}\right),
+    % \mY = \text{Attn}\left(\mX\right)\coloneqq \mV\underbrace{\left(\softmax\left(\frac{\mQ^\tran\mK}{\sqrt{d_h}}\right)\right)^\tran}_{\eqqcolon \mA^{\text{Attn}}},
+    \label{eqn:attn}
+\end{equation}
+where $\mQ,\mK,\mV\in\mathbb{R}^{L\times d}$ are linear transformations of $\mX$, denoting queries, keys and values.
+
+\paragraph{SSM mixer} For Mamba, the sequence mixing is mainly performed by the SSM layer\footnote{We note that the convolution layer in Mamba applied before the SSM can also perform sequence mixing.}. This reduces to unrolling a linear recurrence relationship in the form
+\begin{equation}
+\begin{split}
+    \vh_l &= \mLambda_l\odot \vh_{l-1} + \mB_l \otimes\mX_{l,:}\\
+    \mY_{l,:} &= \mC_l^\tran \vh_l,
+\end{split}\qquad\qquad
+\begin{split}
+    \text{for}\quad l&=1\dots L,\\
+    \vh_0 &= \bb{0}\in\mathbb{R}^{N\times d},
+\end{split}
+\label{eqn:ssm_mixer}
+\end{equation}
+for parameters $\mLambda_l\in\mathbb{R}^{N\times d}$, and $\mB_l,\mC_l\in\mathbb{R}^{N}$, $N$ being the hidden state size. To highlight the similarity with \cref{eqn:attn}, the solution to the above recurrence can be expressed in matrix form as
+\begin{equation}
+    \mY_{\text{SSM}}\coloneqq \mA_{\text{SSM}}\mX,\qquad\text{with}\qquad
+    \left[\mA_{\text{SSM}}\right]_{i,j}\coloneqq\mC_i^\tran\prod_{k=i}^{j+1}\mLambda_k\mB_j,
+    % \mY = \text{SSM}\left(\mX\right)\coloneqq \mX\left[\mC_i^\tran\prod_{k=i+1}^{j}\mLambda_k\mB_j\right]_{i,j=1}^\tran,
+    % \mA^{\text{SSM}}_{i,j}\coloneqq\left(\mC_i^\tran\prod_{k=i+1}^{j}\mLambda_k\mB_j\right)
+    \label{eqn:ssm_unrolled}
+\end{equation}
+which also indicates how, at training time, the SSM mixer can be applied in a parallel fashion along the sequence, similarly to Attention.
+The main particularity of Mamba, which sets it apart from other SSM models, lies in the fact that the recurrence parameters $\mLambda_l,\mB_l,\mC_l$ all depend on the input $\mX_{l,:}$. Indeed, this formulation makes it akin to Linear Attention alternatives, as we outline in the following.
+
+\paragraph{Linear Attention and SSMs}
+\label{sec:prelims:linattn_ssm}
+Linearized alternatives to Attention aim at turning the application of the Attention layer \cref{eqn:attn} from a quadratic- to a linear-complexity operation in $L$. One way to achieve this consists in simplifying the layer by dropping the $\softmax$ operator, to obtain
+\begin{equation}
+    \mY_{\text{LinAttn}}\coloneqq (\hat{\mQ}\hat{\mK}^\tran)\hat{\mV}
+    =\hat{\mQ}(\hat{\mK}^\tran\hat{\mV}).
+    \label{eqn:lin_attn}
+\end{equation}
+This simplification allows one to leverage associativity in matrix multiplication, computing first $\hat{\mK}^\tran\hat{\mV}$ and thus only instantiating much smaller matrices $\hat{\mK},\hat{\mQ},\hat{\mV}\in\mathbb{R}^{d\times L}$, rather than the full Attention matrix $\in\mathbb{R}^{L\times L}$.
+
+By comparing \cref{eqn:lin_attn} with \cref{eqn:ssm_unrolled}, we can draw a direct connection between Linear Attention and (input-dependent) SSMs: indeed, by simplifying $\mLambda_k\equiv \mI$, one can see that the parameter $\mB,\mC,\mX$ in the SSM mixer cover a similar role as the $\hat{\mK},\hat{\mQ},\hat{\mV}$ matrices in Linear Attention. This correspondence is outlined more in detail by \citet{dao2024transformers}, and further justifies the choice of Mamba in our experiments as a representative for linearized forms of Attention. In this work, we directly leverage such correspondence to ground our distillation recipe, as described in \cref{sec:recipe:stage2}.
+
+
+\section{Cross-architecture distillation}
+\label{sec:recipe}
+In this section, we outline the distillation recipe designed and tested in this project.
+The driving goal is to leverage the high-level similarity of Transformers and Mamba architectures to improve the distillation procedure.
+% As the MLP layers are the ones associated with the most parameters\footnote{For example, the 160M Pythia model we are considering only employs about $\sim$25M$\simeq15\%$ parameters on computing Attention.}, we aim to focus most of our computational effort on matching the sequence mixers in the two architectures instead, leaving the MLP untouched for the most part.
+To this end, we split our distillation recipe into two stages. In the first stage, we train a feature map to effectively distill the action of $\softmax$ Attention into Linear Attention, following the \emph{Hedgehog} procedure introduced in \cite{zhang2024hedgehog}. In the second stage, we translate the extracted Linear Attention layer into an initialization for Mamba, leveraging the correspondence outlined in \cref{sec:prelims:linattn_ssm} and \cite{dao2024transformers}, and proceed with further fine-tuning to improve overall performance. We refer to \cref{fig::schematics_stages} for an overview of each stage. %; additional details are provided next.
+
+\begin{figure}[t!]
+    \centering
+    % \input{neurips2025/tikz_figs/schematics_archs_stages}
+    % \includegraphics[width=\linewidth,trim={4cm 9cm 4cm 9cm},clip]{neurips2025/img/stages_schematics.pdf}
+    \includegraphics[width=\linewidth,trim={0cm 0cm 0cm 0cm},clip]{neurips2025/img/recipe-v6.pdf}    
+\caption{Schematics of the overall approach followed in our two-stage Transformer-to-Mamba distillation recipe. In stage one, we distill vanilla Attention into a linearized version, by learning a feature map $\bb{\phi}$ which approximates the action of softmax (following the Hedgehog procedure \citep{zhang2024hedgehog}). In stage two, we introduce additional components from the Mamba block, to boost the overall expressivity of the model. The resulting hybrid layer, named HedgeMamba, is then further finetuned to close the performance gap with the original teacher model.}
+\label{fig::schematics_stages}
+\end{figure}
+
+
+\subsection{Stage 1: Softmax Attention to Linear Attention}
+\label{sec:recipe:stage1}
+
+% As highlighted in \cite{zhang2024hedgehog}, between the original $\softmax$ Attention and many existing Linear Attention variants there is a notable performance gap. Motivated from this, the work in \cite{zhang2024hedgehog} focuses on distillation via a \emph{learnable feature map} to distill softmax Attention into a linear Attention. We combine these two steps -- (1) from softmax Attention to linear Attention using hedgehog; (2) from linear Attention to SSM -- as our recipe of distilling softmax Attention to SSM.
+
+% \textbf{Set-up. }\tcr{shifted to preliminaries section} Let $x_i \in \R^{1 \times d_x}, y_i \in \R^{1 \times d_y}, i=1, \ldots, T$ be the input and output embedding vectors. Let $W_Q \in \R^{d_x \times d}, W_K \in \R^{d_x \times d}, W_V \in \R^{d_x \times d_y}$ be the Attention weights. Denote $\bb{q}_i^{\top} = x_i W_Q, \bb{k}_i^{\top} = x_i W_K, \bb{v}_i^{\top} = x_i W_V$ as the query, key, and value (row vectors) given the input $x_i$. The (causal) softmax Attention layer computes
+% \begin{equation}
+%     y_i = \sum_{j=1}^i \frac{ \exp(\bb{q}_i^{\top} \bb{k}_j / \sqrt{d})}{\sum_{j=1}^i \exp(\bb{q}_i^{\top} \bb{k}_j / \sqrt{d})} \bb{v}_j^{\top}. \label{eqn:softmax-att-og}
+% \end{equation}
+% The SSM layer computes
+% \begin{equation}
+%     y_i = C_i h_i, \, h_i = A_i h_{i-1} + B_i x_i, \label{eqn:ssm-og}
+% \end{equation}
+% where $C_i \in \R^{d_h \times d_y}$ is the post-processing (contraction) matrix, $h_i \in \R^{d_h}$ is the hidden state at time $i$, $A_i \in \R^{d_h \times h_d}$ is the state matrix, and $B_i \in \R^{d_x \times d_h}$ is the expansion matrix. Note that $A_i, B_i, C_i$ are \emph{input-dependent} learnable weights, namely they are functions of $x_i$. Our goal is to find expressions of $C_i, A_i, B_i$ such that the output of the SSM layer (\eqref{eqn:ssm-og}) match that of the Attention layer (\eqref{eqn:softmax-att-og}) as close as possible. 
+
+% Our first step is to reduce \eqref{eqn:softmax-att-og} into \emph{linear} Attention \footnote{linear in the sense that the complexity is $O(T d^p)$ for some constant $p$, which is linear in $T$ instead of $O(T^2 d)$ in original softmax Attention}. This follows the idea of viewing $\exp(x^{\top} x'): \R^{d_x} \times \R^{d_x} \to \R$ as a positive-definite, symmetric kernel $\kappa(x, x')$. Thus, by Mercer's theorem, there exists a feature map $\phi: \R^{d_x} \to \mathcal{H}$, such that
+% \begin{equation}
+%     \kappa(x, x') = \phi(x)^{\top} \phi(x').
+% \end{equation}
+
+The purpose of our first step is to effectively substitute $\softmax$ Attention with a linear variant that can adequately approximate its action. However, as highlighted in \citet{zhang2024hedgehog}, there is still a notable performance gap between the original $\softmax$ Attention and many existing linearizations. Motivated by this, the work in \citet{zhang2024hedgehog} focuses instead on distillation via a \emph{learnable feature map}. This is at the core of the \emph{Hedgehog} procedure introduced in \citet{zhang2024hedgehog}, which we leverage in our distillation method. We briefly define the procedure next.
+
+\paragraph{Hedgehog} The $\softmax$ Attention scores are computed starting from various exponential terms $e^{\mQ_{l,:}\mK_{l,:}^\tran}$, but we want to remove this nonlinearity. Invoking Mercer's theorem \citep{mercer} allows us to re-write the positive definite exponential operator as a scalar product of feature vectors,
+\begin{equation}
+    e^{\vx^\tran\vx'} \eqcolon \kappa(\vx, \vx') = \bb{\phi}(\vx)^{\tran} \bb{\phi}(\vx'),\qquad\forall\vx,\vx'\in\mathbb{R}^d,
+    \label{eqn:gauss_feature_map}
+\end{equation}
+for a certain feature map $\bb{\phi}(\vx):\mathbb{R}^d\to\mc{H}$.
+Specifically, for the exponential kernel (also known as the Gaussian kernel), its feature space $\mathcal{H}$ is infinite-dimensional, and the feature map $\bb{\phi}(\vx)$ can be approximated via Taylor expansion of $e^z$ around $z=0$.
+%% Chopped because reviewers were complaining
+% resulting in\footnote{In \cref{eqn:gauss_kernel}, we use multi-index notations: for a multi-index $\bb{\alpha} = (\alpha_1,\dots,\alpha_{d})\in\mathbb{N}^d$, we write
+% \begin{equation}
+%     |\bb{\alpha}| = \sum_{i=1}^{d}\alpha_i,\qquad
+%     \vx^{\bb{\alpha}} = \prod_{i=1}^d x_i^{\alpha_i},\qquad
+%     \binom{k}{\bb{\alpha}} = \frac{k!}{\alpha_1!\alpha_2!\ldots\alpha_{d}!}.
+% % \begin{array}{cc}
+% %     \bb{\alpha} = (\alpha_1,\dots,\alpha_{d}), &
+% %     |\bb{\alpha}| = \sum_{i=1}^{d}\alpha_i\\
+% %     \vx^{\bb{\alpha}} = x_1^{\alpha_1}x_2^{\alpha_2}\ldots x_{d}^{\alpha_{d}} &
+% %     \binom{k}{\bb{\alpha}} = \frac{k!}{\alpha_1!\alpha_2!\ldots\alpha_{d}!}.
+% % \end{array}
+% % \begin{split}
+% %     \bb{\alpha} &= (\alpha_1,\dots,\alpha_{d})\\
+% %     |\bb{\alpha}| &= \sum_{i=1}^{d}\alpha_i\\
+% %     \vx^{\bb{\alpha}} &= x_1^{\alpha_1}x_2^{\alpha_2}\ldots x_{d}^{\alpha_{d}}\\
+% %     \binom{k}{\bb{\alpha}} &= \frac{k!}{\alpha_1!\alpha_2!\ldots\alpha_{d}!}.
+% % \end{split}
+% \end{equation}
+% }
+% \begin{equation}
+% \begin{split}
+%     e^{\vx^{\tran} \vx'} &= \sum_{k=0}^{\infty} \frac{\left(\vx^{\tran}\vx' \right)^k}{k!}
+%      % =\sum_{k=0}^{\infty} \frac{\left(\sum_{i=1}^d x_ix'_i \right)^k}{k!}\\
+%      =\sum_{k=0}^{\infty}\frac{\sum_{|\bb{\alpha}| = k} \binom{k}{\bb{\alpha}}\left(\vx\odot\vx'\right)^\bb{\alpha}}{k!}
+%      =\sum_{k=0}^{\infty}\frac{\sum_{|\bb{\alpha}| = k} \binom{k}{\bb{\alpha}}\vx^\bb{\alpha} \vx'^{\bb{\alpha}}}{k!},\\\text{so that}\qquad&
+%      \left[\bb{\phi}(\vx)\right]_{i_k} = \binom{k}{\bb{\alpha}_{i_k}}^{\frac{1}{2}}k!^{-\frac{1}{2}}\bb{x}^{\bb{\alpha}_{i_k}},\qquad\forall |\bb{\alpha}_{i_k}|=k,\forall k\geq0.
+% \end{split}
+% % \begin{array}{rl}
+% %     (\vx^{\tran} \vx')^k =& \left(\sum_{i=1}^{d} x_i x'_i\right)^k = \sum_{|\bb{\alpha}| = k} \binom{k}{\bb{\alpha}}\left(\vx\odot\vx'\right)^\bb{\alpha} \\
+% %     =& \sum_{|\bb{\alpha}| = k} \binom{k}{\bb{\alpha}}\vx^\bb{\alpha} \vx'^{\bb{\alpha}}.
+% % \end{array}
+% %     e^{\vx^{\tran} \vx'} = \sum_{k=0}^{\infty} \frac{\left(\vx^{\tran}\vx' \right)^k}{k!},
+% %     \quad\text{with}\quad
+% % \begin{array}{rl}
+% %     (\vx^{\tran} \vx')^k =& \left(\sum_{i=1}^{d} x_i x'_i\right)^k = \sum_{|\bb{\alpha}| = k} \binom{k}{\bb{\alpha}}\left(\vx\odot\vx'\right)^\bb{\alpha} \\
+% %     =& \sum_{|\bb{\alpha}| = k} \binom{k}{\bb{\alpha}}\vx^\bb{\alpha} \vx'^{\bb{\alpha}}.
+% % \end{array}
+% \label{eqn:gauss_kernel}
+% \end{equation}
+Linear Attention variants that aim to approximate this feature map tend to do so by keeping only the first few terms in the sum in its Taylor expansion \citep{katharopoulos2020transformers}. However, as pointed out by \citet{zhang2024hedgehog}, these variants typically do not retain some relevant features of $\softmax$ Attention, such as spikiness in the activations and dot-product monotonicity. To overcome this, \citet{zhang2024hedgehog} propose to \emph{learn} the feature map in \cref{eqn:gauss_feature_map} via a (single-layer) MLP:
+\begin{equation}
+    \bb{\phi}(\vx)\approx\bb{\phi}_{\texttt{MLP}}(\vx)
+    \coloneq \sigma(\mW\vx + \vb),
+    \label{eqn:hedgehog_MLP}
+\end{equation}
+with nonlinearity $\sigma$. The learnable weights $\mW\in\mathbb{R}^{d\times d},\vb\in\mathbb{R}^{d}$ are optimized by \textbf{matching the output of each teacher Attention block with that of its Hedgehog-linearized version, via cosine similarity.}
+% with nonlinearity $\sigma$. The learnable weights $\mW\in\mathbb{R}^{d\times d},\vb\in\mathbb{R}^{d}$ are optimized by matching the feature map with the Attention scores $\mA_{\text{Attn}}$ in \cref{eqn:attn} via cross-entropy loss \tcr{This is not true anymore? We just do cosine similarity?}. Namely, for the $i$-th row of the (causal) Attention matrix, the loss is
+% \begin{equation}
+% \begin{split}
+%     &\ell_{i} \coloneq \ell\left(\left[\mA_{\text{Attn}}\right]_{i,:}, \left[\mA_{\bb{\phi}}\right]_{i,:}\right)=
+%     - \sum_{j=1}^i \left[\mA_{\text{Attn}}\right]_{i,:} \log \left[\mA_{\bb{\phi}}\right]_{i,:},\\
+%     &\text{with}\quad \left[\mA_{\bb{\phi}}\right]_{i,j}\coloneqq\frac{ \bb{\phi}_{\texttt{MLP}}\left(\mQ_{i,:}\right) \bb{\phi}_{\texttt{MLP}}\left(\mK_{j,:}\right)^{\tran}}{\sum_{m=1}^i \bb{\phi}_{\texttt{MLP}}\left(\mQ_{i,:}\right) \bb{\phi}_{\texttt{MLP}}\left(\mK_{m,:}\right)^{\tran}}.
+%     \label{eqn:loss_att_distill}
+% \end{split}
+% \begin{split}
+%     \ell_{i} \coloneq - \sum_{j=1}^i\underbrace{\frac{e^{\mQ_{:,i}^{\tran} \mK_{:,j}}}{\sum_{m=1}^i e^{\mQ_{:,i}^{\tran} \mK_{:,m}}}}_{\eqcolon\mA^{\text{Attn}}_{i,j}}
+%     \log \underbrace{\frac{ \bb{\phi}_{\texttt{MLP}}\left(\mQ_{:,i}\right)^{\tran} \bb{\phi}_{\texttt{MLP}}\left(\mK_{:,j}\right)}{\sum_{m=1}^i \bb{\phi}_{\texttt{MLP}}\left(\mQ_{:,i}\right)^{\tran} \bb{\phi}_{\texttt{MLP}}\left(\mK_{:,m}\right)}}_{\eqcolon\mA^{\text{LinAttn}}_{i,j}} \\\equiv \ell\left(\mA^{\text{Attn}}_{i,:}, \mA^{\text{LinAttn}}_{i,:}\right). \label{eqn:loss_att_distill}
+% \end{split}
+% \end{equation}
+% \begin{equation}
+%     \ell_i = -\sum_{j=1}^i \frac{\exp(\bb{q}_i^{\top} \bb{k}_j)}{\sum_{m=1}^i \exp(\bb{q}_i^{\top} \bb{k}_m)} \log \frac{ \phi_{\texttt{MLP}}(\bb{q}_i)^{\top} \phi_{\texttt{MLP}}(\bb{k}_j)}{\sum_{m=1}^i \phi_{\texttt{MLP}}(\bb{q}_i)^{\top} \phi_{\texttt{MLP}}(\bb{k}_m)} \equiv \ell(\bb{a}_{i}, \widehat{\bb{a}}_{i}). \label{eqn:loss_att_distill}
+% \end{equation}
+% In theory, since MLP is universal approximator of continuous functions on a bounded domain, we can use $\phi_{\texttt{MLP}}$ approximate a degree-$k$ polynomial feature map $\phi_p$ arbitrarily well, i.e., $\|\phi_{\texttt{MLP}}(x) - \phi_p(x) \| \le \epsilon/2$. Assume that the inputs are properly normalized with $\| x \| \le 1$, then $x^k \to 0$ for $k$ large and thus $\| \phi_p(x) - \phi(x) \| \le \epsilon/2$, i.e., the polynomial feature map is arbitrarily close to the true infinite-dimensional feature map of the exponential kernel. Using a triangle inequality we have $\| \phi_{\texttt{MLP}} (x) - \phi(x) \| \le \epsilon$, showing that we can represent the exponential kernel feature map using a learnable MLP.
+In \citet{zhang2024hedgehog}, the authors showcase how such learnable MLP feature map greatly improves the distillation performance of Linear Attention while remaining computationally efficient (we refer to their work for additional evaluation and implementation details of the Hedgehog procedure). However, while in \citet{zhang2024hedgehog} the distillation procedure stops here,
+in this work we improve this approach by including the learned Hedgehog feature map into the Mamba architecture, and further refining the distillation onto this adapted architecture. More details are outlined next.
+
+
+\subsection{Stage 2: Linear Attention to Mamba}
+\label{sec:recipe:stage2}
+With the first distillation step, we have identified a way to substitute the $\softmax$ Attention operation in \cref{eqn:attn} with a Linear Attention one. In the second step, we want to use this Linear Attention solution as an initialization to Mamba, and further fine-tune to improve the distillation performance by leveraging the additional expressivity that the Mamba module provides. In this section we show how to adapt the Mamba layer to achieve exactly this. We refer the resulting Hedgehog-Mamba layer as HedgeMamba.
+
+\paragraph{Parameters initialization}
+As mentioned in \cref{sec:prelims}, we can match the output of an SSM mixer \cref{eqn:ssm_mixer} with that of a Linear Attention layer \cref{eqn:lin_attn} by substituting $\mLambda_l\equiv\mI$ and by having the parameters $\mB,\mC,\mX$ cover a similar role as $\hat{\mK},\hat{\mQ},\hat{\mV}$. For the specific case of Hedgehog, this translates into the substitutions
+\begin{equation}
+\begin{array}{r@{{}\mapsto{}}lcr@{{}\mapsto{}}l}
+    \mB(\mX)&\hat{\mK}(\mX)\coloneqq\bb{\phi}_{\texttt{MLP}}(\mK(\mX)),&&
+    \mC(\mX)&\hat{\mQ}(\mX)\coloneqq\bb{\phi}_{\texttt{MLP}}(\mQ(\mX))\\
+    \mLambda&\mI,&
+    \text{and}&
+    \mX&\hat{\mV}(\mX)\coloneqq\mV(\mX),
+\end{array}
+% \begin{split}
+%     \mB(\mX)&\mapsto\hat{\mK}(\mX)\coloneqq\bb{\phi}_{\texttt{MLP}}(\mK(\mX)),\\
+%     \mC(\mX)&\mapsto\hat{\mQ}(\mX)\coloneqq\bb{\phi}_{\texttt{MLP}}(\mQ(\mX)),\\
+%     \mLambda&\mapsto\mI,\quad
+%     \quad\text{and}\quad
+%     \mX\mapsto\hat{\mV}(\mX)\coloneqq\mV(\mX),
+% \end{split}
+\label{eqn:lin_attn_2_mamba_subs}
+\end{equation}
+where $\mK(\mX),\mQ(\mX),\mV(\mX)$ are the key/query/value linear maps from the original $\softmax$ Attention layer \cref{eqn:attn}, while $\bb{\phi}_{\texttt{MLP}}$ is the freshly-learned Hedgehog feature map \cref{eqn:hedgehog_MLP}. Notice that the original Mamba architecture does not allow for a value transformation $\mX\mapsto\mV(\mX)$ before the application of the SSM mixer, so we modify its implementation to accommodate for this. Moreover, to ensure that the whole Mamba block output matches that of Hedgehog at initialization, we also set the parameters of the gate branch and the convolution so that they reduce to the identity operator. Additional details can be found in \cref{app::additional_details}.
+
+\paragraph{Attention scores normalization}
+With the substitution in \cref{eqn:lin_attn_2_mamba_subs}, the SSM mixer outputs
+\begin{equation}
+    \mY_{\phi} \coloneqq 
+    % \left(\hat{\mV}\hat{\mK}^\tran\right)\hat{\mQ} =
+    \left(\bb{\phi}_{\texttt{MLP}}(\mQ)\bb{\phi}_{\texttt{MLP}}(\mK)^\tran\right)\mV.
+    % \mY = \sum_{j=1}^i \frac{ \exp(\bb{q}_i^{\top} \bb{k}_j / \sqrt{d})}{\sum_{m=1}^i \exp(\bb{q}_i^{\top} \bb{k}_m / \sqrt{d})} \bb{v}_j^{\top} &\approx  \sum_{j=1}^i \frac{ \phi_{\texttt{MLP}}(\bb{q}_i)^{\top} \phi_{\texttt{MLP}}(\bb{k}_j)}{\sum_{m=1}^i \phi_{\texttt{MLP}}(\bb{q}_i)^{\top} \phi_{\texttt{MLP}}(\bb{k}_m)} \bb{v}_j^{\top} \nonumber \\
+    % &= \frac{\phi_{\texttt{MLP}}(\bb{q}_i)^{\top} \sum_{j=1}^i \phi_{\texttt{MLP}}(\bb{k}_j) \bb{v}_j^{\top}}{\phi_{\texttt{MLP}}(\bb{q}_i)^{\top} \sum_{j=1}^i \phi_{\texttt{MLP}}(\bb{k}_j)}
+    \label{eqn:softmax-linear-learnable}
+\end{equation}
+However, the Attention scores in this formula come in an un-normalized fashion. For the Attention scores formulation to more closely follow the target one in \cref{eqn:attn}, we further include a normalization factor in their definition:
+\begin{equation}
+    \mY_{\phi} \mapsto \mY_{\phi}/\bar{\mY}_{\phi},\qquad\text{with}\qquad
+    \bar{\mY}_{\phi} \coloneqq 
+    \left(\bb{\phi}_{\texttt{MLP}}(\mQ)\bb{\phi}_{\texttt{MLP}}(\mK)^\tran\right)\boldsymbol{1}.
+    \label{eqn:state_normalisation}
+\end{equation}
+Notice that both $\mY_{\phi}$ and $\bar{\mY}_{\phi}$ can be computed with a single pass through the SSM mixer, provided we expand $\mV$ with an all-one tensor, and duplicate the state matrix $\mLambda$, that is
+\begin{equation}
+    \mV\mapsto\operatorname{concat}[\mV;\bb{1}],\qquad\text{and}\qquad\mLambda\mapsto\operatorname{concat}[\mLambda;\mLambda].
+    \label{eqn:state_expansion}
+\end{equation}
+
+\paragraph{Fine-tuning} With Mamba initialized as in \cref{eqn:lin_attn_2_mamba_subs}, and modified to accommodate for normalization as per \cref{eqn:state_normalisation} and \cref{eqn:state_expansion}, we are ready to resume training and enter the second stage of our distillation procedure. This amounts to \textbf{fine-tuning the whole architecture} (except the embedding layers) \textbf{via Cross-Entropy loss with respect to the ground-truth}. Particularly, we also unlock the additional convolution and gate branches available in the original Mamba block, completing our definition of the HedgeMamba layer: see also \cref{fig::schematics_stages} for an outline of its components fine-tuned in this final stage.
+
+The key argument from our work is that by equipping Mamba with a Hedgehog initialization we can recover an overall better recipe for cross-architectural distillation. As we illustrated in this section, our two-stage approach is theoretically grounded in Mercer's theorem, together with the superior expressive power of Mamba over vanilla Linear Attention. In the following section, we proceed to justify our approach also empirically, by benchmarking models trained following our recipe.
+
+\section{Results}
+\label{sec::results}
+In this section, we present an extensive evaluation of the distillation procedure outlined in \cref{sec:recipe}. Specifically, we conduct ablation, scaling, and sensitivity studies with Pythia-1B teacher model and 10B distillation tokens across several key axes: (i) mixer architecture, by systematically expanding vanilla Hedgehog Linear Attention with components from Mamba~(\cref{tab::varying_mamba_comp}); (ii) sensitivity analysis on token budget allocation in different stages~(\cref{tab::token_budget_alloc}); and (iii) scaling with respect to number of distillation tokens~(\cref{tab::scaling_distil_tokens}). Our default settings are \hl{highlighted} in their respective tables. 
+In~\cref{app::additional_results} we further expand on the results in this section, including results on applying our distillation procedure to different model sizes (160M, 410M, and 1B), and reporting standard error for results in~\cref{tab::varying_mamba_comp,tab::token_budget_alloc,tab::scaling_distil_tokens}.
+
+% --- additional comments for model size ablations --- %
+% \tcr{(If experiments finish) Finally, to illustrate the robustness of our method across different model and dataset sizes, we report scaling laws for the perplexity of the distilled student model in \cref{sec::scaling_results}.}
+% \tcr{if we add model size ablations: mention that all models in their suite are trained with the same recipe}
+% --- %
+\paragraph{Experimental setup} For all experiments we use standard Pythia-1B~\citep{biderman2023pythia} as teacher model. This model has been widely adopted by the open source community, and the suite provides both the model weights (for different scales), and the detailed full training procedure. We distill our models using the  OpenWebText~\citep{Gokaslan2019OpenWeb} dataset. This is an open-source reproduction of the dataset used to train GPT2~\citep{radford2019language}, and it is commonly used in language modeling research~\citep{biderman2023pythia, sanh2019distilbert, dao2022flashattention, shoeybi2019megatron, zhuang-etal-2021-robustly}. We employ the same GPT-NeoX tokenizer used for the original Pythia and Mamba models, making our results directly comparable. This amounts to a total of about 9B tokens available for training. We keep a $0.0005\%$ split on the dataset for validation, which corresponds to 4M tokens, as in prior works~\citep{dao2022flashattention}. Unless otherwise reported, we use a total of 10B tokens  (roughly corresponding to 1.1 epochs of OpenWebText) which, to the best of our knowledge, establishes our work as the currently largest sensitivity study with respect to token budget in distillation. We evaluate the final distilled student models both in terms of upstream perplexity as well as performance on selected downstream tasks. For the latter, we rely on the \texttt{lm-eval-harness}~\citep{eval-harness} test suite, and consider language understanding and common sense reasoning used in prior work~\citep{biderman2023pythia, gu2023mamba, dao2024transformers}. More specifically, we report accuracy scores for ARC-Easy~\citep{clark2018think}, Social IQA~\cite{sap-etal-2019-social}, PiQA~\cite{bisk2020piqa}, Lambada~\citep{lambada}, BoolQ~\citep{boolq}, RACE~\citep{race}, LogiQA~\citep{logiqa}, and WinoGrande~\citep{winogrande}, and accuracy normalized by sequence length for ARC-Challenge~\citep{clark2018think} and HellaSwag~\citep{hellaswag}, as in~\citep{bick2024transformers, gu2023mamba, dao2024transformers, sanh2019distilbert}. We refer the reader to~\citep{eval-harness} for more details regarding evaluation.
+
+\paragraph{Training}
+% \tcr{What exactly is frozen when, how many tokens in first stage, how many in second, loss, lr, exact definition of archs, refer also to schematics}
+In the first stage of recipe (\cref{sec:recipe:stage1}), we replace the Attention block in the teacher model with the Hedgehog linearization, with the goal of learning the feature map \cref{eqn:hedgehog_MLP}. Except for the parameters defining this feature map (which are learned from scratch in stage 1), all the other parameters are copied directly from the teacher model and kept frozen. These include MLPs, layer norms, and input-output embedding matrices. We match the output of each Transformer layer (consisting of MLP, sequence mixer, and residual stream) in the student model with those from the teacher via cosine embedding matching loss. We use 1B tokens for stage 1 of our distillation recipe with batch size 48 and sequence length 1024, which corresponds to 20K training steps. In the second stage (\cref{sec:recipe:stage2}), we introduce additional Mamba parameters, initialized to the identity operator (see \cref{app::additional_details}). We keep the input-output embedding layers frozen, and finetune the rest of the model with standard cross-entropy loss. Second-stage training continues for another 9B tokens, corresponding to additional 180K training steps.
+% \tcr{Maybe: Baselines}
+
+\paragraph{Implementation remarks} For our implementation of the HedgeMamba layer in \cref{fig::schematics_stages}, we directly adapt the Mamba code, while still leveraging their hardware-aware CUDA selective scan, as to not sacrifice efficiency\footnote{\label{fn::inflatedtrainingtime}We point out that Mamba selective scan implementation, albeit perfectly parallel, imposes a hard-cap of $256$ on model dimension \citep{mambahardcapissue}, forcing serialization for larger values. In our experiments we reach 2048, resulting in inflated figures ($>8\times$) for our training times (around 12d 9h on a 8xA100 node to distill 10B tokens using a 1B model). We refer then to distillation token budget as a more reliable metric for our procedure cost.} (see the corresponding code in \cref{app::pseudocode}). We use the teacher models implementations and pretrained weights directly from the HuggingFace Transformers library~\citep{wolf-etal-2020-transformers}. Student models are implemented by swapping the softmax Attention modules from the teacher with Mamba Mixer modules from~\cite{gu2023mamba}, equipped with the Hedgehog feature maps from~\cite{zhang2024hedgehog}. Further implementation details are in~\cref{app::implementation_details}. 
+
+% Depending on token budget allocated in stage1 and stage2, total time for distillation varies from 30h in best case (100-0 stage1-stage2 split) to 13d 16h in worst case (0-100 split). Distilling a 1B parameter model with 10B tokens using our default settings takes around 12d 9h on an 8 NVIDIA A100 GPU node.
+
+% \subsection{Main results: Comparing with prior work}
+% \subsection{Baseline comparison and ablations}
+% \tcp{I think this needs a bit more motivation, explaining what makes linear methods so imporant that justify making our problem more challenging.}
+% (\tcr{the original paper shows results distilling on 1B tokens, we use using 10B})
+\paragraph{Baseline comparison} Our main objective is to showcase the ability of our two-stage recipe to retain the performance of the original teacher model. We point out that this is not guaranteed, given the substantial differences with the teacher's architecture, and the fact that we consider a pure Linear Attention variant---and not hybrids like in some prior works~\citep{wang2024mamballamadistillingaccelerating, bick2024transformers}. Moreover, the original Pythia-1B teacher model was trained with 300B tokens~\citep{biderman2023pythia}, but we distill it with \textbf{only 10B, corresponding to $\sim$2.7\% of the token budget used to train the teacher} (334B tokens).
+The distillation results are reported in \cref{tab::eval_baselines}. We compare our recipe against the Hedgehog baseline, distilled using the same cosine matching objective in stage 1 and cross-entropy in stage 2, although in this case the split in distillation tokens is 50/50 among the two stages, as per their original work~\citep{zhang2024hedgehog, zhang2025lolcatslowranklinearizinglarge}.
+Overall, our approach manages to retain the teacher performance for the large part, scoring a perplexity of 14.11 versus the original 13.86. We also point out that our approach outperforms the scaled-up Hedgehog baseline with 10B tokens in both upstream and downstream performance, highlighting the efficacy of our approach. As additional baseline (not reported here), we tested against na\"ive direct distillation onto a Mamba architecture, but consistently resulted in unsatisfactory results (PPL>100), confirming the findings from \citet{bick2024transformers}.
+
+%^love the above!
+% Our key objective in this work is to retain the teacher model performance while shifting to a Linear Attention variant. Note that our work is \emph{strictly} focused on linear Attention variants and does not consider Hybrid variants (mixing quadratic Attention and linear Attention modules) as some of the prior works in cross-architecture distillation~\citep{wang2024mamballamadistillingaccelerating, bick2024transformers}, making our problem more challenging. Pythia-1B, which we use as our teacher model is trained with 300B tokens~\citep{biderman2023pythia} on the Pile dataset~\citep{gao2020pile}. We distill this teacher model with 10B tokens using the OpenWebText~\citep{Gokaslan2019OpenWeb} which is a very narrow and small subset from Pile; it has roughly 9B tokens equivalent to $\sim$2.7\% of the total tokens of Pile (334B tokens) on which Pythia-1B teacher model is trained. We use default settings of our recipe (\hl{highlighted} in \cref{tab::token_budget_alloc,tab::varying_mamba_comp,tab::scaling_distil_tokens}) with 10-90 stage1-stage2 token split and HedgeMamba sequence mixing module depicted in \cref{fig::schematics_stages}. As a baseline, we include a scaled-up version of the Hedgehog procedure, distilled with 10B tokens using the same cosine matching objective in stage 1 and cross-entropy in stage 2 with 50-50 token split, closely following original work~\citep{zhang2024hedgehog, zhang2025lolcatslowranklinearizinglarge}. Despite the large-scale gap in dataset and architecture from the teacher model, our approach retains the performance of teacher model (PPL=13.86, AVG=43.54) to a large extent in terms of upstream perplexity (14.11) and average downstream performance (42.52). Moreover, our approach notably yields an MMLU score competitive with (and slightly better than) that of the teacher model, despite the difficulty of preserving such performance discussed in~\citep{zhang2025lolcatslowranklinearizinglarge}. Furthermore, our approach outperforms the scaled-up Hedgehog baseline (using 10B distillation tokens) in both upstream and downstream performance, highlighting the efficacy of our approach to perform at scale.
+
+\begin{table*}[t!]
+\caption{Comparison with teacher and prior work.}
+\label{tab::eval_baselines}
+\footnotesize
+% \vspace*{1mm}
+\centering
+\resizebox{\textwidth}{!}{\begin{tabular}{l<{\hspace{-5pt}} c<{\hspace{-5pt}} *{10}{c<{\hspace{-7.5pt}}}} % extra spacing for PPL
+    \toprule
+    Model (1B) & $\downarrow$~PPL  & $\uparrow$~Arc-C & Arc-E  & SIQA & PiQA
+    &Lambada &BoolQ &RACE &LogiQA &WinoG & HSwag \\
+    % & MMLU & AVG\\
+    \midrule
+    Pythia (Teacher)        & 13.86 & 27.04 & 56.98 & 39.86 & 70.72 & 42.07 & 60.82 & 32.92 & 22.12  & 53.43 & 47.16\\% & 23.13 & 43.54\\
+    Hedgehog (Baseline)     & 14.89 & 26.45 & 52.74 & 38.38 & 68.01 & 30.60 & 54.80 & 30.43 & 21.65  & 50.91 & 40.79\\% & 23.05 & 41.73\\
+    \band HedgeMamba (Ours) & \textbf{14.11} & 27.13 & 53.66 & 39.76 & 68.72 & 32.31 & 55.20 & 30.91 & 20.89  & 52.17 & 41.87\\% & 23.32 & 42.52 \\
+    % Mamba-1B & \\
+    
+    % \midrule
+    % HedgeHog & \\
+    % \tcr{MOHAWK?} & \\
+    % \midrule
+    % HedgeHog++ (Ours) & \\
+    % HedgeHog-Mamba (Ours) & \\ 
+    \bottomrule
+\end{tabular}}
+\end{table*}
+
+
+\begin{table*}[b!]
+\caption{Mixer architecture ablations: perplexity on validation set and downstream task performance.}
+\label{tab::varying_mamba_comp}
+\scriptsize
+% \vspace*{1mm}
+\centering
+\resizebox{\textwidth}{!}{
+\begin{tabular}{l *{2}{c<{\hspace{-5pt}}} *{10}{c<{\hspace{-7pt}}}}
+    \toprule
+    Model (1B) & \#params & $\downarrow$~PPL  & $\uparrow$~Arc-C &Arc-E  &SIQA &PiQA
+    &Lambada &BoolQ &RACE &LogiQA &WinoG & HSwag\\
+    % &MMLU &AVG\\
+    \midrule
+    % Pythia-1B (Teacher) & 13.86 & 27.04 & 56.98 & 39.86 & 70.72 & 23.13 & 43.54\\
+    % Hedgehog                             & 1,014M & 14.89 & 26.45 & 52.74 & 38.38 & 68.01 & \\%23.05 & 41.73\\
+    % \midrule
+    % +SSM                                 & 1,020M & 14.89 & 26.54 & 52.90 & 38.02 & 68.23 & \\%23.04 & 41.75\\
+    % \hspace{3pt}+Conv                    & 1,020M & 14.89 & 26.62 & 52.74 & 38.28 & 68.93 & \\%23.17 & 41.95\\
+    % \band \hspace{6pt}+Gate (HedgeMamba) & 1,087M & 14.58 & 26.19 & 53.11 & 39.56 & 68.77 & \\%23.16 & 42.16\\
+    Hedgehog                            & 1,014M & 14.89 & 26.45 & 52.74 & 38.38 & 68.01 & 30.60  & 54.80 & 30.43 & 21.66 & 50.91 & 40.79\\ %23.05 & 41.73\\
+    \midrule
+    +SSM                                & 1,020M & 14.89 & 26.54 & 52.90 & 38.02 & 68.23 & 31.24  & 55.63 & 30.05 & 22.73 & 51.38 & 40.77\\ %23.04 & 41.75\\
+    \hspace{3pt}+Conv                   & 1,020M & 14.89 & 26.62 & 52.74 & 38.28 & 68.93 & 31.63  & 55.84 & 30.14 & 22.43 & 51.78 & 40.74\\ %23.17 & 41.95\\
+    \band \hspace{6pt}+Gate(HedgeMamba) & 1,087M & \textbf{14.58} & 26.19 & 53.11 & 39.56 & 68.77 & 32.16  & 57.61 & 31.00 & 24.42 & 50.99 & 41.81\\ %23.16 & 42.16\\
+    % \midrule
+    % HedgeHog & \\
+    % \tcr{MOHAWK?} & \\
+    % \midrule
+    % HedgeHog++ (Ours) & \\
+    % HedgeHog-Mamba (Ours) & \\ 
+    \bottomrule
+\end{tabular}}
+\end{table*}
+
+
+\paragraph{Ablating Mamba components}
+% \label{sec:ablating}
+In the ablation study in \cref{tab::varying_mamba_comp}, we investigate the role of the additional Mamba components included in stage 2 in improving the final performance of the student model. Specifically, we consider simple Hedgehog as a baseline~\citep{zhang2024hedgehog}, and systematically add the following components from Mamba: (+SSM) the SSM mixer parameters, particularly the learnable causal mask $\bb{\Lambda}$ and input and output matrices $\mC$ and $\mB$ from \cref{eqn:ssm_mixer}; (+Conv) the short-convolution layer at the input; (+Gate) the gate branch with \texttt{SiLU} non-linearity.
+% We start with simple Hedgehog as a baseline~\citep{zhang2024hedgehog}, and systematically add components from Mamba~\citep{gu2023mamba} as presented in \cref{tab::varying_mamba_comp}. Specifically, we incrementally add the following components to Hedgehog linear Attention: (1) State Space Model (SSM) parameters with learnable $\mA_{\text{SSM}}$ and $\boldsymbol{\Lambda}$ parameters (2) Convolution layer at the input (3) Gate branch with SiLU non-linearity.
+These added components are initialized to behave like the identity, not to affect the Hedgehog feature map learned in stage 1 (see \cref{app::additional_details}). The other SSM mixer parameters $\mC$ and $\mB$ are instead directly copied from their equivalent in the Hedgehog module, as described in \cref{eqn:lin_attn_2_mamba_subs}.
+To analyze the impact of the new introduced mixer components in a targeted manner, all the other ablation parameters are kept fixed: particularly, we use 10B distillation tokens, split evenly (50/50) among stages 1 and 2. The corresponding results are reported in \cref{tab::varying_mamba_comp}. There, we can see how each additional Mamba component contributes to improving the performance of vanilla Hedgehog. Interestingly, the largest improvements in perplexity and average downstream performance are yielded by the gate branch. This finding is consistent with recent works~\citep{qiu2025gatedattentionlargelanguage, pmlr-v162-hua22a, bondarenko2023quantizable}, that suggest adding a gate branch to Attention modules to improve their performance.
+% As evident from the results, our final sequence mixer design combining the best of both words, Hedgehog feature maps and Mamba mixer design, achieves the best upstream perplexity and downstream performance. Moreover, adding each component improves average downstream performance (AVG). Interestingly, adding gate branch has yields largest improvements in upstream (PPL) and downstream performance (AVG). This finding is consistent with recent works~\citep{qiu2025gatedattentionlargelanguage, pmlr-v162-hua22a, bondarenko2023quantizable} which suggest that adding gate branch to Attention modules improves performance of Transformers.
+
+
+\paragraph{Token budget allocation between stages}
+% \label{sec:token}
+One relevant design choice for our recipe consists in determining how to best allocate our distillation tokens budget among the two stages. In \cref{tab::token_budget_alloc} we verify this empirically, and report student performance evaluations when varying how the distillation tokens are split between stages 1 and 2. Notice that in the original Hedgehog paper~\cite{zhang2024hedgehog}, the authors settle for a 50/50 split; our results instead show that it is progressively more beneficial to invest into stage 2, up to $90\%$ of the total token budget. 
+%This is in line with the recommendations in MOHAWK~\citep{bick2024transformers}, which also highlight the larger benefits of full-model fine-tuning. 
+Still, both stages are needed to guarantee performance, as testified by the poor results attained by the extreme 100/0 and 0/100 splits. We point out however that the second stage is generally more computationally expensive: total training time\textsuperscript{\hyperref[fn::inflatedtrainingtime]{\ref*{fn::inflatedtrainingtime}}} increases from 12d 9h to 13d 16h for the 0/100 split.
+
+% A practical question that arises from our two-stage recipe is: how should the total token budget be allocated across these stages? Hedgehog~\cite{zhang2024hedgehog}, the prior work upon which we build, uses a 50-50 split. However, it is unclear if this is necessarily the best choice. Hence, we conduct a thorough empirical study to address this question by ablating over several stage 1 and stage 2 splits in \cref{tab::token_budget_alloc}. We perform this study with our default settings: mixer module that utilizes SSM, conv, and gate branch in second stage and total 10B tokens. Our experiments show that allocating 10\% tokens in stage 1 (Hedgehog feature map learning) and 90\% tokens in stage 2 (fine-tuning full model with Mamba mixer) yields the best results. This split is also aligned with prior work in distillation such as MOHAWK~\cite{bick2024transformers} which also suggest to spend the majority of tokens in full-model fine-tuning.\tcp{however we provide a more detailed study here?} More generally, we find there is a monotonic increase in both upstream perplexity and average downstream performance as the number of tokens in stage 2 are scaled up. This further supports the relevance using a second stage to fine-tune our proposed sequence mixer module (\cref{sec:recipe:stage2}).
+
+% \begin{table*}[t]
+% \small
+% \centering
+% % \resizebox{\linewidth}{!}{
+% % \begin{tabular}{lllccccccc}
+% %     \toprule
+% %     % \multicolumn{2}{c}{Token budget distribution} & & & & &\\
+% %     & Stage1 (\%) & Stage2 (\%) & $\downarrow$~PPL  & $\uparrow$~Arc-C & $\uparrow$~Arc-E  & $\uparrow$~SIQA & $\uparrow$~PiQA & $\uparrow$~MMLU & $\uparrow$~AVG\\
+% %     \midrule
+% %     % Finetune only & 0 & 100 & & \\
+% %     Hedgehog (no FT) & 100 & 0 & 25.71 & 25.85 & 48.70 & 36.34 & 66.49 & 22.95 & 40.06\\
+% %     & 90 & 10 & 16.15 & 25.00 & 52.06 & 38.69 & 68.93 & 23.20 & 41.58\\
+% %     & 75 & 25 & 15.18 & 26.71 & 52.31 & 38.59 & 69.26 & 23.12 & 42.00\\
+% %     & 50 & 50 & 14.58 & 26.19 & 53.11 & 39.56 & 68.77 & 23.16 & 42.16 \\ 
+% %     & 25 & 75 & 14.25 & 26.19 & 53.91 & 39.71 & 68.93 & 22.86 & 42.32\\
+% %     \band Default & 10 & 90 & 14.11 & 27.13 & 53.66 & 39.76 & 68.72 & 23.32 & 42.52\\
+% %     \tcr{Last split} & 0 & 100 &  &  &  &  &  &  & \\
+% %     \bottomrule
+% % \end{tabular}}
+
+% \begin{tabular}{l c c *6{c<{\hspace{-7pt}}}} % extra spacing for PPL
+% % \begin{tabular}{l c c cccccc}
+%     \toprule
+%     &Token distribution & \multirow{2}{*}{$\downarrow$~PPL}  & \multirow{2}{*}{$\uparrow$~Arc-C} & \multirow{2}{*}{$\uparrow$~Arc-E}  & \multirow{2}{*}{$\uparrow$~SIQA} & \multirow{2}{*}{$\uparrow$~PiQA} & \multirow{2}{*}{$\uparrow$~MMLU} & \multirow{2}{*}{$\uparrow$~AVG}\\
+%     & \makebox[0pt][c]{\tiny \%Stage1 / Stage2} & & & & &\\
+%     \midrule
+%     % Finetune only & 0 & 100 & & \\
+%     Hedgehog (no FT) & 100 / 0 & 25.71 & 25.85 & 48.70 & 36.34 & 66.49 & 22.95 & 40.06\\
+%     & 90 / 10 & 16.15 & 25.00 & 52.06 & 38.69 & 68.93 & 23.20 & 41.58\\
+%     & 75 / 25 & 15.18 & 26.71 & 52.31 & 38.59 & 69.26 & 23.12 & 42.00\\
+%     & 50 / 50 & 14.58 & 26.19 & 53.11 & 39.56 & 68.77 & 23.16 & 42.16 \\ 
+%     & 25 / 75 & 14.25 & 26.19 & 53.91 & 39.71 & 68.93 & 22.86 & 42.32\\
+%     \band Default & 10 / 90 & 14.11 & 27.13 & 53.66 & 39.76 & 68.72 & 23.32 & 42.52\\
+%     \tcr{Last split} & 0 / 100 &  &  &  &  &  &  & \\
+%     \bottomrule
+% \end{tabular}
+% \caption{Token budget allocation ablations. Total 10B distillation tokens. Distillation on full HedgeMamba, with convolution layer and gate branch. Notice that a 100-0 split indicates that no fine-tuning is performed, and all tokens are used for learning the Hedgehog map in stage 1; conversely, 0-100 indicates only fine-tuning on the HedgeMamba architecture.}
+% \label{tab::token_budget_alloc}
+% \end{table*}
+
+\begin{table*}[t!]
+  \caption{Sensitivity analysis on the token budget allocation. Total 10B distillation tokens. Distillation on full HedgeMamba, with convolution layer and gate branch. Notice that a 100/0 split indicates that no fine-tuning is performed, and all tokens are used for learning the Hedgehog map in stage 1 (S1); conversely, 0/100 indicates only fine-tuning (S2) on the HedgeMamba architecture.}
+  \label{tab::token_budget_alloc}
+  \setlength{\tabcolsep}{0.4em}
+  % \tiny
+  \resizebox{\textwidth}{!}{
+  % \newcolumntype{C}[1]{>{\centering\arraybackslash}m{#1}}
+\begin{tabular}{l c c<{\hspace{-5pt}} *{10}{c<{\hspace{-5pt}}}}
+    \toprule
+    & \textbf{Tokens split} & & \multicolumn{10}{c}{\bf $\uparrow$~Downstream evals} \\
+    \cmidrule(lr){2-2}
+    \cmidrule(lr){4-13}
+    % \cmidrule(lr){6-9}
+    % \cmidrule(lr){11-14}
+    & S1 / S2 (\%) & $\downarrow$~PPL & Arc-C & Arc-E  & SIQA & PiQA  & Lambada & BoolQ & RACE & LogiQA & WinoG & HSwag\\
+    % & MMLU & AVG\\
+    \midrule
+    Hedgehog (no FT) & 100 / 0 & 25.71 & 25.85 & 48.70 & 36.34 & 66.49 & 12.12  & 61.47	& 27.27	& 20.58	 & 50.83 &	26.14\\ %& 22.95 & 40.06 \\
+                     & 90 / 10 & 16.15 & 25.00 & 52.06 & 38.69 & 68.93 & 28.08	& 56.15	& 30.24	& 22.43	 & 51.14 &	39.69\\ %& 23.20 & 41.58 \\
+                     & 75 / 25 & 15.18 & 26.71 & 52.31 & 38.59 & 69.26 & 30.66	& 60.61	& 30.24	& 20.58	 & 49.96 &	41.02\\ %& 23.12 & 42.00 \\
+                     & 50 / 50 & 14.58 & 26.19 & 53.11 & 39.56 & 68.77 & 32.16	& 57.61	& 31.00	& 24.42	 & 50.99 &	41.81\\ %& 23.16 & 42.16 \\
+                     & 25 / 75 & 14.25 & 26.19 & 53.91 & 39.71 & 68.93 & 31.90	& 55.41	& 30.81	& 21.35	 & 51.30 &	41.59\\ %& 22.86 & 42.32 \\
+    \band Default    & 10 / 90 & \textbf{14.11} & 27.13 & 53.66 & 39.76 & 68.72 & 32.31	& 55.20	& 30.91	& 20.89	 & 52.17 &	41.87\\ %& 23.32 & 42.52 \\
+    Finetune only    & 0 / 100 & 17.08 & 26.11 & 50.67 & 37.31 & 67.03 & 27.61	& 54.01	& 30.33	& 21.35	 & 50.51 &	40.25\\ %& 23.38 & 40.90 \\
+    \bottomrule
+    \end{tabular}}
+\end{table*}
+
+
+% \begin{table*}[h]
+% \small
+% \centering
+% \begin{tabular}{lllccccccccc}
+%     \toprule
+%     % \multicolumn{2}{c}{Token budget distribution} & & & & &\\
+%     & Stage 1 & Stage 2 & PPL & Arc-C & Arc-E  & SIQA & PiQA & MMLU & AVG\\
+%     \midrule
+%     Finetune from scratch & 0\% & 100\% & & \\
+%     Default & 10\% & 90\% & & \\
+%     & 25\% & 75\% & & \\
+%     & 50\% & 50\% & & \\
+%     & 75\% & 25\% & & \\
+%     & 10\% & 90\% & & \\
+%     Hedgehog stage 1 & 100\% & 0\% & & \\
+%     \bottomrule
+% \end{tabular}
+% \caption{Model evaluation after distillation: perplexity on validation set and downstream task performance. }
+% \end{table*}
+
+
+\paragraph{Scaling number of distillation tokens}
+% \label{sec:scaling}
+For reference, in \cref{tab::scaling_distil_tokens} we report how the final performance of our student model scales with respect to the number of distillation tokens available. We distill Pythia-1B onto full HedgeMamba, with convolution layer and gate branch. The tokens budget split between the two stages is fixed at the optimal 10/90, and we only vary total budget. Overall, student perplexity improves as the token budget increases, and at 10B it has not yet reached saturation.
+
+% In this study, we scale the number of distillation tokens and analyze our model's upstream and downstream performance. Our results are presented in Table~\ref{tab::scaling_distil_tokens}. Like aforementioned ablation studies in this work, we keep other settings fixed such as the mamba mixer module with convolution and gating branch and token budget split (25-75)\tcp{in aforementioned studies, the split was 10-90 no? Actually, where do we aforemention this?} for all the experiments while varying only the total amount of tokens. We find that both upstream and average downstream performance improves by scaling the number of distillation tokens and we find the best performance is attained with 10B distillation tokens.
+
+
+\begin{table*}[b!]
+\caption{Scaling study on the distillation token budget.}
+\label{tab::scaling_distil_tokens}
+\small
+% \vspace*{1mm}
+\centering
+% \begin{tabular}{l c cccccccc}
+\resizebox{\textwidth}{!}{
+\begin{tabular}{l c *{12}{c<{\hspace{-7pt}}}} % extra spacing for PPL
+    \toprule
+    Token budget & $\downarrow$~PPL & $\uparrow$~Arc-C & Arc-E  & SIQA & PiQA  & Lambada & BoolQ & RACE & LogiQA & WinoG & HSwag\\
+    % & MMLU & AVG\\
+    \midrule
+    1B        & 16.56 & 26.19 & 52.27	& 38.74	& 67.68	& 27.32	& 57.49 &	29.76	& 20.43	& 52.25	& 40.67\\
+    2B        & 15.61 & 25.94 & 51.05	& 38.79	& 69.04	& 29.30	& 56.45 &	29.57	& 23.04	& 51.85	& 40.29\\
+    3B        & 15.15 & 25.09 & 52.69   & 38.43 & 69.10 & 30.56 & 56.57 &   29.28   & 23.04 & 51.93 & 41.03\\
+    \band 10B & \textbf{14.11} & 27.13 & 53.66   & 39.76 & 68.72 & 32.31	& 55.20	&   30.91	& 20.89 & 52.17 & 41.87\\ %& 23.32 & 42.52 \\
+    % 1B         & 16.43 & 25.85 & 50.80 & 38.12 & 67.62 & & & & & & & \\% 22.97 & 41.07\\
+    % 2B         & 15.65 & 26.53 & 52.86 & 38.63 & 69.15 & & & & & & & \\% 23.09 & 42.05\\
+    % 3B         & 15.27 & 26.70 & 51.68 & 38.48 & 69.09 & & & & & & & \\% 23.05 & 41.80\\
+    % \band 10B  & 14.25 & 26.19 & 53.91 & 39.71 & 68.93 & & & & & & & \\% 22.86 & 42.32\\
+    % \midrule
+    % HedgeHog & \\
+    % \tcr{MOHAWK?} & \\
+    % \midrule
+    % HedgeHog++ (Ours) & \\
+    % HedgeHog-Mamba (Ours) & \\ 
+    \bottomrule
+\end{tabular}}
+% \tcr{Fixed 25-75\% distillation tokens split between stage 1 and 2. Distillation on full HedgeMamba, with convolution layer and gate branch. }
+% \vspace{-0.5em}
+\end{table*}
+
+% \paragraph{Distillation scaling law}
+% goal: use Dan's paper functional form and find coefficients of scaling law using token budget data
+
+
+% \subsection{Single stage distillation with joint objectives}
+% \subsection{Distillation objective ablations}
+
+
+\section{Conclusion}
+\label{sec::conclusion}
+In this paper, we propose a novel recipe to distill a Transformer model into an SSM-based architecture. The goal is to allow the user to reduce inference time (from quadratic in sequence length, as in classical $\softmax$ Attention, to linear), without having to train a new architecture from scratch, and instead aptly leveraging already-available pretrained models. The design of our architecture relies on a principled approach, first approximating $\softmax$ Attention with a Linear Attention variant, and then use it to initialize a Mamba block, to boost its expressivity. Mirroring these steps, the distillation procedure is also composed of two stages: the first with the goal of aligning Attention weights, and the second allowing for further fine-tuning of the whole architecture. In particular, the inclusion of this first stage has proven to boost outputs alignment between student and teacher, over na\"ive direct distillation. The effectiveness of the procedure is evaluated both in terms of perplexity and performance on downstream tasks, showcasing its overall ability to preserve the teacher performance.
+
+
+\paragraph{Limitations and future work}
+To maintain a clear focus, we targeted our analysis on a specific Transformer architecture (namely, Pythia). In principle, our recipe is flexible enough to be extended to other Attention-based models, but we have not investigated its effectiveness on other variants, also in light of the computational resources generally required for distillation (see \cref{sec::results}). For similar reasons, we do not isolate the effect of distillation dataset quality on the final student performance, and limit our experiments to OpenWebText only. 
+%Particularly, the lack of a common framework makes direct comparison with alternatives rather challenging: MOHAWK \citep{bick2024transformers} focuses on the Phi architecture \citep{gunasekar2023textbooksneed}, while LoLCATs \citep{zhang2025lolcatslowranklinearizinglarge} relies heavily on the curated Alpaca-Cleaned dataset~\cite{alpaca}.
+Finally, in the scope of this work, we investigated \emph{one} way of boosting the student model expressivity, that is by incorporating components from the Mamba architecture: the space of possible extensions, however, remains open to additional exploration which might further increase final performance. This notwithstanding, we believe that our work represents a meaningful step in this exploration, covering a previously unexplored approach to bridging the gap between Attention and Mamba.
+
+
+
+\newpage
+
+\bibliography{apple/bibliography}
+\bibliographystyle{iclr2026/iclr2026_conference}
+% \bibliographystyle{unsrtnat}    % sort by appearance
+
+
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\newpage
+
+\appendix
+
+\input{apple/appendix}
+
+
+
+
+
+
+\end{document}

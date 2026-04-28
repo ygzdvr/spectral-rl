@@ -1,0 +1,151 @@
+# arm_binpick_hard deep-dive — single architecture, 5 seeds, 100M env_steps.
+#
+# Written 2026-04-21. Not part of the niche-map sweep; a dedicated probe
+# into a triple-compound (S+R+Q) env at the PLAN-§6.1 target scale.
+#
+# Logging envelope:
+#   - Per-step (log_every=1): ~19 530 log lines (train metrics + env_*)
+#   - Eval every 50k env_steps (integer-floored to 9 actor_steps ≈ 46 080
+#     env_steps): ~2170 eval points (eval/return_iqm, eval/env_success{,_easy,_hard},
+#     eval/env_success_time_to_first, eval/env_success_hit_rate)
+#   - Checkpoints: 199 periodic (cadence 98 actor_steps ≈ 501 760 env_steps)
+#                + 1 final + 1 best-by-eval/return_iqm = 201 total
+#     (Best tracker checks after every eval, so it can update up to 2170 times
+#      during training — each real improvement writes to best/.)
+#
+# Launch override notes (OmegaConf dotlist at sbatch time):
+#   seed={0..4} checkpoint.save_dir=runs/probes/arm_binpick_hard-attn_stu_mamba-d16-s{0..4}
+#   run_name=probe-arm_binpick_hard-attn_stu_mamba-d16-s{0..4}
+run_name: probe-arm_binpick_hard-attn_stu_mamba-d16
+seed: 0
+total_env_steps: 100000000
+log_every: 1
+# bf16 is fine here once data.reward_scaling brings returns into the
+# wave-1 stable range (~6 not ~600). Earlier diagnosis attributed the NaN
+# to bf16 overflow; that was wrong — fp32 also blew up (faster, by step 2).
+# The actual fix is reward scaling; see data.reward_scaling below.
+compute_dtype: bf16
+param_dtype: fp32
+optimizer_dtype: fp32
+
+model:
+  vocab_size: 1
+  d_model: 32
+  n_layers: 16
+  n_heads: 4
+  max_sequence_length: 32
+  mlp_ratio: 4.0
+  activation: swiglu
+  block_type: attn_stu_mamba
+  attn_ratio: 4.0
+  stu_ratio: 4.0
+  mamba_ratio: 4.0
+  rope: false
+  alibi: false
+  sliding_window: null
+  attention_dropout: 0.0
+  residual_dropout: 0.0
+  embedding_dropout: 0.0
+  tie_embeddings: false
+  rms_norm_eps: 1.0e-6
+  use_bias: false
+  compute_dtype: bf16
+  stu_num_eigh: 16
+  stu_use_hankel_L: false
+  stu_use_approx: true
+  mamba_d_state: 64
+  mamba_expand: 2
+  mamba_d_conv: 4
+  mamba_headdim: 16
+  mamba_chunk_size: 32
+  mamba_version: 2
+  moe_num_experts: 1
+
+optimizer:
+  optimizer_type: adamw
+  learning_rate: 3.0e-4
+  weight_decay: 0.0
+  beta1: 0.9
+  beta2: 0.999
+  eps: 1.0e-5
+  max_grad_norm: 0.5
+
+scheduler:
+  scheduler_type: linear
+  warmup_steps: 1
+  min_lr_ratio: 0.0333
+
+ppo:
+  rollout_len: 5
+  num_minibatches: 32
+  k_epochs: 4
+  clip_epsilon: 0.2
+  value_clip_epsilon: 0.2
+  value_coef: 0.5
+  entropy_coef: 0.01
+  entropy_coef_end: 0.01
+  gae_lambda: 0.95
+  gamma: 0.97
+  target_kl: 0.015
+  max_grad_norm: 0.5
+  state_dependent_log_std: true
+  action_squash: true
+  # CRITICAL: normalize_advantages=false (vs wave-1 standard true).
+  # With normalization on, reward_scaling=0.01 only helps the value loss;
+  # the policy gradient stays unit-variance regardless of reward scale.
+  # Off, reward_scaling actually shrinks the policy gradient by 100x,
+  # which (we hypothesize) is what arm_binpick_hard needs.
+  # Earlier debug runs with normalize_advantages=true NaN'd at step 8-17
+  # under both default and tightened hyperparams.
+  normalize_advantages: false
+
+data:
+  env_name: arm_binpick_hard
+  backend: mjx
+  # 1024 envs (vs wave-1's 2048) because arm_binpick_hard is mjx manipulation
+  # — heavier per-env than spring-backend locomotion. At num_envs=1024 and
+  # rollout_len=5: 5120 env_steps per actor_step, 19 532 total actor_steps.
+  num_envs: 1024
+  history_len: 32
+  episode_length: 1001
+  action_repeat: 1
+  normalize_obs: true
+  obs_clip: 10.0
+  # arm_binpick_hard's dense shaping produces |returns| ~ 600. At scale 1.0
+  # PPO's value loss saturates and params explode within a few updates (seen
+  # on bf16 at actor_step≈20, on fp32 at actor_step=2). Scaling by 0.01
+  # brings returns to ~6, matching wave-1 arm_grasp's stable regime. Eval
+  # logs report UNSCALED returns via env.metrics; only the PPO loss math
+  # sees the scaled rewards.
+  reward_scaling: 0.01
+  env_kwargs:
+    # Without dense_reward, success is sparse and PPO flatlines (see
+    # arm_grasp / ant_push wave-1 behavior).
+    dense_reward: true
+
+checkpoint:
+  save_dir: ./runs/probes/arm_binpick_hard-attn_stu_mamba-d16
+  # save_every and keep_last are in actor_steps. 98 actor_steps ≈ 501 760
+  # env_steps. 199 periodic + 1 final + 1 best = 201 checkpoints.
+  save_every: 98
+  keep_last: 250
+  keep_best: true
+  best_metric: eval/return_iqm
+
+partition:
+  mesh_shape: [1, 1]
+  axis_names: [data, model]
+
+eval:
+  # 50k env_steps cadence. Trainer converts via integer-floor division:
+  # 50 000 // 5120 = 9 actor_steps per eval -> effective cadence 46 080
+  # env_steps, total ~2170 eval points over the 100M run.
+  eval_every_env_steps: 50000
+  num_eval_episodes: 32
+  deterministic_eval: true
+
+wandb:
+  enabled: false
+  mode: online
+  project: stj-rl-probes
+  tags: [arm_binpick_hard, attn_stu_mamba, d16, probe, deep-dive]

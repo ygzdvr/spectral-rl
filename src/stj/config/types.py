@@ -126,6 +126,12 @@ class ModelConfig(BaseConfig):
     stu_num_eigh: int = 64
     stu_use_hankel_L: bool = False
     stu_use_approx: bool = True
+    # Optional: load a pre-built phase-modulated filter bank instead of the
+    # default Hankel-SVD bank. The .npz must contain key "bank" of shape
+    # (max_sequence_length, F) where F == stu_num_eigh. Built by
+    # analysis/dmd_stu_init.py with the desired score_mode/gamma/q.
+    # When unset (default), STUMixer uses the standard Hankel filters.
+    stu_filter_bank_path: str | None = None
     mamba_d_state: int = 128
     mamba_expand: int = 2
     mamba_d_conv: int = 4
@@ -216,6 +222,8 @@ class CheckpointConfig(BaseConfig):
     save_every: int = 100
     keep_last: int = 2
     resume_from: Optional[str] = None
+    keep_best: bool = False
+    best_metric: str = "eval/return_iqm"
 
 
 @dataclass

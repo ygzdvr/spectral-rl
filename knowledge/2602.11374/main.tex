@@ -1,0 +1,138 @@
+\documentclass[onecolumn]{article}
+
+\usepackage[margin=1in]{geometry}    %
+\usepackage[T1]{fontenc}             %
+\usepackage{mathptmx}                %
+\usepackage{xcolor}                  %
+\usepackage{microtype}               %
+\usepackage{etoolbox}                %
+
+\usepackage{parskip}                 %
+\usepackage{graphicx}
+\usepackage{subcaption}              %
+\usepackage{caption}              %
+\usepackage{booktabs}                %
+\usepackage{float}                   %
+\usepackage{enumitem}                %
+\usepackage{listings}                %
+\usepackage{wrapfig}
+\usepackage{placeins}
+\usepackage{amsmath, amssymb, mathtools, amsthm}
+
+\usepackage{tabularx}
+\usepackage{array, makecell, multirow}
+\usepackage{tcolorbox}
+\usepackage{colortbl}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta}
+\usepackage{longtable}
+
+\lstdefinestyle{python}{
+  language=Python,
+  basicstyle=\ttfamily\footnotesize,
+  keywordstyle=\color{blue},
+  commentstyle=\color{gray},
+  stringstyle=\color{red},
+  showstringspaces=false,
+  breaklines=true,
+  frame=single,
+}
+
+\usepackage[colorlinks=true, linkcolor=blue, citecolor=blue, urlcolor=blue]{hyperref}
+\usepackage[capitalize,noabbrev]{cleveref} %
+\usepackage[authoryear]{natbib}          %
+
+
+\definecolor{lightblue}{HTML}{dbeaf7}
+\definecolor{darkgreen}{rgb}{0,0.5,0} %
+\pgfdeclareverticalshading{greenBlueRed}{100bp}{%
+  color(0bp)=(red!30!white);
+  color(35bp)=(red!30!white);
+  color(46bp)=(lightblue);
+  color(55bp)=(lightblue);
+  color(62bp)=(darkgreen);
+  color(100bp)=(darkgreen)
+}
+
+\theoremstyle{plain}
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{assumption}[theorem]{Assumption}
+
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+
+\newtoggle{comments}
+\toggletrue{comments} 
+
+\iftoggle{comments}{
+    \newcommand\AG[1]{\textcolor{magenta}{[AG: #1]}}
+    \newcommand\AB[1]{\textcolor{red}{[AB: #1]}}
+}{
+    \newcommand\AG[1]{}
+    \newcommand\AB[1]{}
+}
+\newcommand\yell[1]{\textcolor{red}{[#1]}}
+\newcommand\note[1]{\iftoggle{comments}{\textcolor{red}{[#1]}}{}}
+
+\NewDocumentCommand\CITE{o}{%
+  \IfNoValueTF{#1}
+    {\textcolor{red}{[CITE]}}
+    {\textcolor{red}{[#1]}}%
+}
+\newcommand\REF{\textcolor{red}{[REF]}}
+
+\newcommand{\mult}[1]{\textnormal{\scriptsize\,(#1)}}
+
+\newcommand{\ccell}[2]{\multicolumn{1}{>{\columncolor{#1}}c}{\hspace{2pt}#2\hspace{2pt}}}
+
+\setcounter{topnumber}{1}
+\setcounter{totalnumber}{1}
+
+\makeatletter
+\newcommand{\iftwocolumn}[2]{\if@twocolumn #1\else #2\fi}
+\makeatother
+
+\title{Retrieval-Aware Distillation for Transformer-SSM Hybrids}
+\author{
+    Aviv Bick\\
+    Carnegie Mellon University\\
+    \texttt{abick@cs.cmu.edu}
+    \and
+    Eric P. Xing\\
+    Carnegie Mellon University\\
+    MBZUAI
+    \and
+    Albert Gu\\
+    Carnegie Mellon University\\
+    Cartesia AI
+}
+\date{}
+
+\begin{document}
+
+\maketitle
+
+\input{abstract}
+\input{introduction}
+\input{related_work}
+\input{background}
+\input{methods}
+\input{empirical_validation}
+\input{conclusion}
+\FloatBarrier
+
+\bibliographystyle{plainnat}
+\bibliography{biblio}
+
+\newpage
+\appendix
+\input{appendix}
+
+\end{document}

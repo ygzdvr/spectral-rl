@@ -1,0 +1,59 @@
+\begin{Verbatim}[commandchars=\\\{\}]
+\PYG{c+c1}{\PYGZsh{} \PYGZhy{}\PYGZhy{}\PYGZhy{} hedge\PYGZhy{}mamba mixer module \PYGZhy{}\PYGZhy{}\PYGZhy{} \PYGZsh{}}
+\PYG{k}{class} \PYG{n+nc}{HedgeMambaMixer}\PYG{p}{(}\PYG{n}{nn}\PYG{o}{.}\PYG{n}{Module}\PYG{p}{):}
+    \PYG{k}{def} \PYG{n+nf+fm}{\PYGZus{}\PYGZus{}init\PYGZus{}\PYGZus{}}\PYG{p}{(}\PYG{n+nb+bp}{self}\PYG{p}{,} \PYG{n}{config}\PYG{p}{):}
+        \PYG{n+nb}{super}\PYG{p}{()}\PYG{o}{.}\PYG{n+nf+fm}{\PYGZus{}\PYGZus{}init\PYGZus{}\PYGZus{}}\PYG{p}{()}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size\PYGZus{}per\PYGZus{}head} \PYG{o}{=} \PYG{n}{config}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size} \PYG{o}{//} \PYG{n}{config}\PYG{o}{.}\PYG{n}{num\PYGZus{}attention\PYGZus{}heads}
+
+        \PYG{c+c1}{\PYGZsh{} from mamba}
+        \PYG{c+c1}{\PYGZsh{} state\PYGZus{}size == hidden\PYGZus{}size to mimic attention}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{gate\PYGZus{}proj} \PYG{o}{=} \PYG{n}{nn}\PYG{o}{.}\PYG{n}{Linear}\PYG{p}{(}\PYG{n}{config}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size}\PYG{p}{,} \PYG{n}{config}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size}\PYG{p}{)}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{conv1d} \PYG{o}{=} \PYG{n}{nn}\PYG{o}{.}\PYG{n}{Conv1d}\PYG{p}{(}\PYG{n}{config}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size}\PYG{p}{,} \PYG{n}{hidden\PYGZus{}size}\PYG{p}{)}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{x\PYGZus{}proj} \PYG{o}{=} \PYG{n}{nn}\PYG{o}{.}\PYG{n}{Linear}\PYG{p}{(}
+            \PYG{n}{config}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size}\PYG{p}{,} \PYG{n}{config}\PYG{o}{.}\PYG{n}{time\PYGZus{}step\PYGZus{}rank} \PYG{o}{+} \PYG{n}{config}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size} \PYG{o}{*} \PYG{l+m+mi}{2}
+        \PYG{p}{)}
+        \PYG{n}{A} \PYG{o}{=} \PYG{n}{nn}\PYG{o}{.}\PYG{n}{Parameter}\PYG{p}{(}\PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{init\PYGZus{}A}\PYG{p}{(}\PYG{n}{config}\PYG{p}{))}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{dt\PYGZus{}proj} \PYG{o}{=} \PYG{n}{nn}\PYG{o}{.}\PYG{n}{Linear}\PYG{p}{(}\PYG{n}{config}\PYG{o}{.}\PYG{n}{time\PYGZus{}step\PYGZus{}rank}\PYG{p}{,} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size\PYGZus{}per\PYGZus{}head}\PYG{p}{)}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{out\PYGZus{}proj} \PYG{o}{=} \PYG{n}{nn}\PYG{o}{.}\PYG{n}{Linear}\PYG{p}{(}\PYG{n}{config}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size}\PYG{p}{,} \PYG{n}{config}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size}\PYG{p}{)}
+
+        \PYG{c+c1}{\PYGZsh{} additional projections to replicate linear attention}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{v\PYGZus{}proj} \PYG{o}{=} \PYG{n}{nn}\PYG{o}{.}\PYG{n}{Linear}\PYG{p}{(}\PYG{n}{config}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size}\PYG{p}{,} \PYG{n}{config}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size}\PYG{p}{)}  \PYG{c+c1}{\PYGZsh{} values}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{hhog\PYGZus{}q} \PYG{o}{=} \PYG{n}{HedgehogProjection}\PYG{p}{(}\PYG{n}{config}\PYG{p}{,} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size\PYGZus{}per\PYGZus{}head}\PYG{p}{)}  \PYG{c+c1}{\PYGZsh{} hedgehog}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{hhog\PYGZus{}k} \PYG{o}{=} \PYG{n}{HedgehogProjection}\PYG{p}{(}\PYG{n}{config}\PYG{p}{,} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size\PYGZus{}per\PYGZus{}head}\PYG{p}{)}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{rotary\PYGZus{}ndims} \PYG{o}{=} \PYG{n+nb}{int}\PYG{p}{(}\PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size\PYGZus{}per\PYGZus{}head} \PYG{o}{*} \PYG{n}{config}\PYG{o}{.}\PYG{n}{rotary\PYGZus{}pct}\PYG{p}{)}
+        \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{\PYGZus{}init\PYGZus{}rope}\PYG{p}{()}  \PYG{c+c1}{\PYGZsh{} rope positional encoding}
+
+    \PYG{k}{def} \PYG{n+nf}{forward}\PYG{p}{(}\PYG{n+nb+bp}{self}\PYG{p}{,} \PYG{n}{hidden\PYGZus{}states}\PYG{p}{:} \PYG{n}{torch}\PYG{o}{.}\PYG{n}{Tensor}\PYG{p}{)} \PYG{o}{\PYGZhy{}\PYGZgt{}} \PYG{n}{torch}\PYG{o}{.}\PYG{n}{Tensor}\PYG{p}{:}
+        \PYG{n}{gate} \PYG{o}{=} \PYG{n}{F}\PYG{o}{.}\PYG{n}{silu}\PYG{p}{(}\PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{gate\PYGZus{}proj}\PYG{p}{(}\PYG{n}{hidden\PYGZus{}states}\PYG{p}{))}
+        \PYG{n}{hidden\PYGZus{}states} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{conv1d}\PYG{p}{(}\PYG{n}{hidden\PYGZus{}states}\PYG{p}{)}
+
+        \PYG{c+c1}{\PYGZsh{} linear proj to recover SSM parameters}
+        \PYG{n}{dt}\PYG{p}{,} \PYG{n}{B}\PYG{p}{,} \PYG{n}{C} \PYG{o}{=} \PYG{n}{torch}\PYG{o}{.}\PYG{n}{split}\PYG{p}{(}\PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{x\PYGZus{}proj}\PYG{p}{(}\PYG{n}{hidden\PYGZus{}states}\PYG{p}{),}
+                                \PYG{p}{[}\PYG{n}{time\PYGZus{}rank}\PYG{p}{,} \PYG{n}{state\PYGZus{}size}\PYG{p}{,} \PYG{n}{state\PYGZus{}size}\PYG{p}{],}
+                                \PYG{n}{dim}\PYG{o}{=\PYGZhy{}}\PYG{l+m+mi}{1}\PYG{p}{)}
+
+        \PYG{c+c1}{\PYGZsh{} apply hedgehog feature map}
+        \PYG{n}{B} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{hhog\PYGZus{}k}\PYG{p}{(}\PYG{n}{B}\PYG{o}{.}\PYG{n}{view}\PYG{p}{(}\PYG{n}{batch\PYGZus{}size}\PYG{p}{,} \PYG{n}{seq\PYGZus{}len}\PYG{p}{,} \PYG{n}{num\PYGZus{}heads}\PYG{p}{,} \PYG{n}{hidden\PYGZus{}size\PYGZus{}per\PYGZus{}head}\PYG{p}{))}
+        \PYG{n}{C} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{hhog\PYGZus{}q}\PYG{p}{(}\PYG{n}{C}\PYG{o}{.}\PYG{n}{view}\PYG{p}{(}\PYG{n}{batch\PYGZus{}size}\PYG{p}{,} \PYG{n}{seq\PYGZus{}len}\PYG{p}{,} \PYG{n}{num\PYGZus{}heads}\PYG{p}{,} \PYG{n}{hidden\PYGZus{}size\PYGZus{}per\PYGZus{}head}\PYG{p}{))}
+
+        \PYG{c+c1}{\PYGZsh{} rope positional encoding as in pythia}
+        \PYG{n}{C} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{rotary\PYGZus{}emb}\PYG{p}{(}\PYG{n}{C}\PYG{p}{,} \PYG{n}{seq\PYGZus{}len}\PYG{o}{=}\PYG{n}{C}\PYG{o}{.}\PYG{n}{shape}\PYG{p}{[}\PYG{l+m+mi}{1}\PYG{p}{])}  \PYG{c+c1}{\PYGZsh{} equivalent to Q from attention}
+        \PYG{n}{B} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{rotary\PYGZus{}emb}\PYG{p}{(}\PYG{n}{B}\PYG{p}{,} \PYG{n}{seq\PYGZus{}len}\PYG{o}{=}\PYG{n}{B}\PYG{o}{.}\PYG{n}{shape}\PYG{p}{[}\PYG{l+m+mi}{1}\PYG{p}{])}  \PYG{c+c1}{\PYGZsh{} equivalent to K from attention}
+
+        \PYG{c+c1}{\PYGZsh{} value projection}
+        \PYG{n}{V} \PYG{o}{=} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{v\PYGZus{}proj}\PYG{p}{(}\PYG{n}{hidden\PYGZus{}states}\PYG{p}{)}
+
+        \PYG{c+c1}{\PYGZsh{} duplicate for score normalization as in attention}
+        \PYG{n}{A} \PYG{o}{=} \PYG{n}{torch}\PYG{o}{.}\PYG{n}{cat}\PYG{p}{([}\PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{A}\PYG{p}{,} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{A}\PYG{p}{],} \PYG{n}{dim}\PYG{o}{=}\PYG{l+m+mi}{0}\PYG{p}{)}
+        \PYG{n}{dt} \PYG{o}{=} \PYG{n}{torch}\PYG{o}{.}\PYG{n}{cat}\PYG{p}{([}\PYG{n}{dt}\PYG{p}{,} \PYG{n}{dt}\PYG{p}{],} \PYG{n}{dim}\PYG{o}{=}\PYG{l+m+mi}{1}\PYG{p}{)}
+        \PYG{n}{V} \PYG{o}{=} \PYG{n}{torch}\PYG{o}{.}\PYG{n}{cat}\PYG{p}{([}\PYG{n}{V}\PYG{p}{,} \PYG{n}{torch}\PYG{o}{.}\PYG{n}{ones\PYGZus{}like}\PYG{p}{(}\PYG{n}{V}\PYG{p}{)],} \PYG{n}{dim}\PYG{o}{=}\PYG{l+m+mi}{1}\PYG{p}{)}
+
+        \PYG{c+c1}{\PYGZsh{} leverage Mamba SSM mixer}
+        \PYG{n}{scan\PYGZus{}outputs} \PYG{o}{=} \PYG{n}{selective\PYGZus{}scan\PYGZus{}fn}\PYG{p}{(}\PYG{n}{V}\PYG{p}{,} \PYG{n}{dt}\PYG{p}{,} \PYG{n}{A}\PYG{p}{,} \PYG{n}{B}\PYG{p}{,} \PYG{n}{C}\PYG{p}{)}
+
+        \PYG{c+c1}{\PYGZsh{} apply normalization and gate}
+        \PYG{n}{scan\PYGZus{}outputs} \PYG{o}{=} \PYG{n}{gate} \PYG{o}{*} \PYG{n}{scan\PYGZus{}outputs}\PYG{p}{[:,} \PYG{p}{:} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size\PYGZus{}per\PYGZus{}head}\PYG{p}{,} \PYG{p}{:]} \PYG{o}{/}
+                       \PYG{n}{scan\PYGZus{}outputs}\PYG{p}{[:,} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{hidden\PYGZus{}size\PYGZus{}per\PYGZus{}head} \PYG{p}{:,} \PYG{p}{:]}
+
+        \PYG{k}{return} \PYG{n+nb+bp}{self}\PYG{o}{.}\PYG{n}{out\PYGZus{}proj}\PYG{p}{(}\PYG{n}{scan\PYGZus{}outputs}\PYG{p}{)}
+\end{Verbatim}

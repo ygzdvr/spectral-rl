@@ -1,0 +1,26 @@
+\begin{lstlisting}[
+  style=python,
+  caption={
+    \textbf{PyTorch implementation of the Adapter.}
+    The module intervenes between the attention head concatenation and the output projection. It normalizes the attention states using SSM statistics, then applies the standard output projection. Since \texttt{out\_proj} acts as the block's standard output projection, the net parameter count is unchanged.
+  },
+  label={code:adapter}
+]
+class Adapter(nn.Module):
+    def __init__(self, d_model):
+        super().__init__()
+        # Corresponds to standard Attention o_proj (reused here)
+        self.out_proj = nn.Linear(d_model, d_model, bias=True)
+
+    def forward(self, att_hidden, ssm_hidden, hidden_states):
+        """att_hidden: [B, L, D] concatenated heads before projection"""
+        return self.out_proj(self.normalize(att_hidden, ssm_hidden))
+
+    def normalize(self, x, y, eps=1e-5):
+        # 1. Compute stats (x=Attention, y=SSM)
+        mu_x, std_x = x.mean(dim=-1, keepdim=True), x.std(dim=-1, keepdim=True)
+        mu_y, std_y = y.mean(dim=-1, keepdim=True), y.std(dim=-1, keepdim=True)
+
+        # 2. Whiten Attention, then re-color with SSM stats
+        return ((x - mu_x) / (std_x + eps)) * (std_y + eps) + mu_y
+\end{lstlisting}

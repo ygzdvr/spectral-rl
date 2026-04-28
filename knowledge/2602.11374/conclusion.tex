@@ -1,0 +1,17 @@
+\section{Conclusion \& Future Work}
+\label{sec:conclusions}
+
+We introduced \textit{retrieval-aware distillation}, a framework for constructing Transformer--SSM hybrids that preserve performance while reducing reliance on attention.
+We identify the teacher attention heads responsible for in-context retrieval---those implementing the Gather-and-Aggregate (G\&A) mechanism---and retain only these heads in the student.
+In contrast to prior hybrid distillation approaches that heuristically place attention heads, retrieval-aware distillation directly targets the retrieval mechanism, achieving comparable accuracy with far fewer attention heads and lower KV-cache overhead.
+We verify the preserved heads maintain their retrieval-related roles and show that, once attention handles retrieval, the SSM backbone can be much leaner, reducing memory with limited performance loss.
+
+
+Our study leaves several open questions about when retrieval-aware distillation transfers cleanly.
+First, we only evaluate models below 3B parameters, so it is unclear whether the same small set of heads remains sufficient at larger scale, where retrieval behavior and head redundancy may change.
+Second, head selection relies on the synthetic KV-retrieval probe of \citet{gather_and_aggregate}. While it captures many benchmarks, other retrieval settings (e.g., multi-hop retrieval) may rely on components not identified by this probe.
+Third, although our hybrid stores fewer total KV pairs than prior hybrids, our distillation does not enforce KV sharing across layers (or within layers via GQA-style tying). Enabling KV sharing during distillation could further reduce the KV cache, but we leave this to future work.
+Finally, retrieval is not fully separated from the recurrent backbone: our ablations show that a small number of SSM heads still affect retrieval tasks. This coupling limits how aggressively we can shrink \texttt{d\_state} without degrading retrieval-intensive performance, and achieving a cleaner separation remains an open direction.
+
+Overall, these findings suggest that hybrid designs do not need to retain attention uniformly across layers. Instead, retrieval appears to be driven by a small set of heads, and preserving these heads is sufficient to maintain retrieval behavior while enabling more efficient and compact models.
+

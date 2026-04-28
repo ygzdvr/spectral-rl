@@ -1,0 +1,107 @@
+\section{Background}
+
+\subsection{Notation and Token Mixing}
+\label{bg:notation}
+
+Let $X\in\mathbb{R}^{T\times d}$ denote a length-$T$ sequence of token representations, with $x_t\in\mathbb{R}^d$ the representation at position $t$.
+We view both attention and SSM blocks as \emph{token-mixing} operators (mix across positions) followed by standard pointwise transformations (e.g., MLPs and residual connections).
+
+\paragraph{Attention (global mixing).}
+For a given head, the block forms queries, keys, and values via learned linear projections of $X$ (we omit the projection matrices for brevity), and mixes tokens by
+\[
+\mathrm{Attn}(X) \;=\; \mathrm{softmax}\!\Big(\frac{QK^\top}{\sqrt{d_k}}\Big)\,V,
+\]
+where $Q,K\in\mathbb{R}^{T\times d_k}$ and $V\in\mathbb{R}^{T\times d_v}$ are the projected queries, keys, and values.
+This explicitly enables long-range retrieval by allowing each position to attend to earlier tokens.
+
+\paragraph{State-space models (recurrent mixing).}
+An SSM block maintains a latent state $h_t$ that summarizes the past and is updated sequentially:
+\[
+h_t \;=\; A_t h_{t-1} + B_t x_t,\qquad
+y_t \;=\; C_t h_t + D_t x_t,
+\]
+where $A_t,B_t,C_t,D_t$ are learned parameters (often projections of $x_t$ in practice) and $y_t\in\mathbb{R}^d$ is the mixed output at position $t$.
+Unlike attention, this recurrence uses constant memory in $T$, but represents history through a compressed state, which can limit exact retrieval of specific past items \citep{zoology,gather_and_aggregate}.
+
+\paragraph{Matrix-based token mixers.}
+Both mechanisms can be written as applying a (possibly input-dependent) mixing matrix over the sequence dimension.
+Concretely, a token-mixing block produces
+\[
+Y \;=\; M(X)\,X,
+\]
+where $M(X)\in\mathbb{R}^{T\times T}$ specifies how each output position combines information from all input positions.
+For attention, $M(X)=\mathrm{softmax}\!\big(\tfrac{QK^\top}{\sqrt{d_k}}\big)$ is computed from the input and is generally dense.
+For SSMs, the recurrence induces a structured mixing matrix $M$ (typically independent of $X$ for linear time-invariant SSMs) that is efficiently applied without explicitly forming the full $T\times T$ matrix, yielding constant-memory computation in $T$.
+
+This shared matrix viewpoint enables a direct comparison between attention heads and SSM blocks as token mixers, and forms the basis of the Gather-and-Aggregate analysis, which studies how specific heads implement retrieval-relevant mixing patterns \citep{gather_and_aggregate}.
+
+
+
+\subsection{Gather-and-Aggregate Heads}
+\label{bg:gather_aggregate}
+
+\citet{gather_and_aggregate} identified a small subset of mixing heads responsible for in-context retrieval in both Transformer and SSM-based language models. 
+These heads implement a shared computational pattern termed the \textit{Gather-and-Aggregate (G\&A)} mechanism.
+To illustrate this, consider a ``Dictionary Learning'' task where the model must retrieve a value (e.g., \texttt{50}) associated with a specific key (e.g., \texttt{scallops}) from a context of key-value pairs.
+The G\&A mechanism coordinates two distinct roles to solve this:
+
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Gather Heads:} These heads compress local information into ``transport'' tokens. For example, in the segment ``\texttt{scallops:50\textbackslash n}'', a Gather head moves the semantic information from \texttt{scallops} and \texttt{50} into the newline token (\texttt{\textbackslash n}), effectively creating a summary vector at that position.
+    
+    \item \textbf{Aggregate Heads:} These heads perform the global retrieval. To predict the final answer, the Aggregate head attends primarily to the ``transport'' tokens (the \texttt{\textbackslash n} positions) across the sequence, identifying the one matching the query and extracting its stored value.
+\end{itemize}
+
+\citet{gather_and_aggregate} demonstrated that while Transformers perform this explicitly via attention, SSMs approximate it implicitly. Crucially, they showed that this mechanism can be isolated: the specific heads responsible for G\&A can be detected by measuring the performance drop when individual heads are ablated---a property we leverage directly in our architecture design (see \Cref{sec:methods}).
+
+\subsection{MOHAWK Distillation}
+\label{background:mohawk}
+
+MOHAWK \citep{mohawk} distills a pretrained Transformer into an SSM by treating both as \emph{sequence mixing operators}, which enables direct teacher--student matching at multiple granularities. 
+The pipeline optimizes the student parameters ($\phi$) across three stages:
+
+\textbf{Matrix Orientation.}
+For each layer $\ell$, MOHAWK matches the teacher attention mixer and the student SSM mixer by minimizing the Frobenius distance between their induced token-mixing operators,
+\[
+\min_{\phi_\ell}\ \mathbb{E}_{u}\Big[\ \|M_T^{(\ell)}(u)-M_S^{(\ell)}(u;\phi_\ell)\|_F\ \Big],
+\]
+where $u$ is taken from the teacher’s layer-$(\ell\!-\!1)$ output so both mixers are evaluated on matched inputs.
+Here $M_T(u)\in\mathbb{R}^{L\times L}$ denotes the attention weight matrix, while $M_S(u)$ denotes the corresponding SSM mixing operator (typically implicit, and materialized only when needed).
+
+\textbf{Hidden-State Alignment.}
+After orienting the mixers, MOHAWK aligns the \emph{block outputs} (e.g., an attention block vs.\ an SSM/mixer block) by minimizing an $L_2$ distance,
+\[
+\min_{\phi_\ell}\ \mathbb{E}_{u}\Big[\ \|\mathrm{Block}_T^{(\ell)}(u)-\mathrm{Block}_S^{(\ell)}(u;\phi_\ell)\|_{2}^{2}\ \Big],
+\]
+again using teacher-derived inputs $u$ so layers can be trained independently (and in parallel). 
+
+\textbf{Weight Transfer \& Knowledge Distillation.}
+Finally, MOHAWK transfers the remaining non-mixer weights (e.g., MLP/norm/embeddings) from the teacher and finetunes the full student end-to-end with a logit distillation objective,
+\[
+\min_{\phi}\ \mathcal{L}_{\mathrm{CE}}\!\big(\mathrm{Model}_T(x),\,\mathrm{Model}_S(x;\phi)\big).
+\]
+
+\citet{mohawk} also introduce \textsc{DiscreteMamba2}, a discretized Mamba-2 variant used to improve compatibility between attention-style and SSM-style mixing during these alignment stages; we use it as the basis for our SSM replacements.
+
+\subsection{Evaluation Benchmarks}
+\label{bg:benchmarks}
+
+Following \citet{gather_and_aggregate}, we assess how in-context retrieval affects downstream performance by dividing benchmarks into two categories.
+The first group, \textit{Knowledge-Focused Tasks}, includes PIQA \citep{piqa}, Winogrande \citep{winogrande}, OpenBookQA \citep{OpenBookQA}, HellaSwag \citep{hellaswag}, and both ARC-Challenge and ARC-Easy \citep{arc}. These tasks primarily test factual knowledge and commonsense reasoning, with minimal dependence on retrieving information from the surrounding context.
+
+\input{figures/architecture_adapter}
+
+
+In contrast, the second group comprises \textit{Retrieval-Heavy Tasks}, which place a stronger emphasis on multi-hop reasoning, mathematical deduction, or sequence-level recall. This set includes Lambada \citep{lambada}, MMLU \citep{mmlu}, GSM8K \citep{gsm8k}, 
+SWDE \citep{arora2024simple}, 
+and synthetic KV-Retrieval \citep{gather_and_aggregate}. 
+
+To summarize performance within each category, we additionally report \textit{coverage} with respect to the teacher model.
+For each benchmark group, coverage is defined as
+\[
+\text{Coverage}(\%) \;=\; 100 \cdot 
+\frac{\frac{1}{|G|}\sum_{t \in G} s_{\text{model}}(t)}
+{\frac{1}{|G|}\sum_{t \in G} s_{\text{teacher}}(t)} \, ,
+\]
+where $G$ is either the knowledge-focused or retrieval-heavy task set, and $s_{\text{model}}(t)$ and $s_{\text{teacher}}(t)$ denote accuracy on task $t$.
+This metric measures what fraction of the teacher's average performance is retained within each benchmark group.
+Note that Coverage can exceed 100\% when the student slightly outperforms the teacher on the group mean.

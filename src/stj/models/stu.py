@@ -1,14 +1,52 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from flax import nnx
 
 from stj.config import ModelConfig
 
 from .common import Dense
+
+
+def load_filter_bank(path: str | Path, *, expected_L: int, expected_F: int) -> jax.Array:
+    """Load a pre-built filter bank .npz produced by analysis/dmd_stu_init.py.
+
+    Validates shape against the model config:
+      - bank.shape[0] must equal max_sequence_length (L).
+      - bank.shape[1] must equal stu_num_eigh (F).
+
+    Hard-fails on mismatch — silently using a wrong bank would mask init
+    bugs in the most expensive way (only visible at convergence time).
+    """
+    p = Path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"stu_filter_bank_path not found: {p}")
+    d = np.load(p, allow_pickle=True)
+    if "bank" not in d.files:
+        raise KeyError(
+            f"{p} has no 'bank' field (got {sorted(d.files)}); expected an "
+            f"output of analysis/dmd_stu_init.py."
+        )
+    bank = np.asarray(d["bank"])
+    if bank.ndim != 2:
+        raise ValueError(f"bank must be 2-D (L, F); got shape {bank.shape}")
+    if bank.shape[0] != expected_L:
+        raise ValueError(
+            f"Bank L mismatch: bank.shape[0]={bank.shape[0]} but "
+            f"max_sequence_length={expected_L}."
+        )
+    if bank.shape[1] != expected_F:
+        raise ValueError(
+            f"Bank F mismatch: bank.shape[1]={bank.shape[1]} but "
+            f"stu_num_eigh={expected_F}. Either rebuild the bank with "
+            f"H·(1+2q) == stu_num_eigh, or change stu_num_eigh in the config."
+        )
+    return jnp.asarray(bank.astype(np.float32))
 
 
 def nearest_power_of_two(n: int) -> int:
@@ -61,11 +99,18 @@ class STUMixer(nnx.Module):
         self.config = config
         self._use_branch = branch_dim is not None
         self.branch_dim = branch_dim if branch_dim is not None else config.d_model
-        self.phi = get_spectral_filters(
-            config.max_sequence_length,
-            config.stu_num_eigh,
-            use_hankel_L=config.stu_use_hankel_L,
-        )
+        if config.stu_filter_bank_path is not None:
+            self.phi = load_filter_bank(
+                config.stu_filter_bank_path,
+                expected_L=config.max_sequence_length,
+                expected_F=config.stu_num_eigh,
+            )
+        else:
+            self.phi = get_spectral_filters(
+                config.max_sequence_length,
+                config.stu_num_eigh,
+                use_hankel_L=config.stu_use_hankel_L,
+            )
         if config.stu_use_approx:
             self.input_proj = Dense(config.d_model, self.branch_dim, use_bias=False, rngs=rngs)
             self.filter_proj = nnx.Param(

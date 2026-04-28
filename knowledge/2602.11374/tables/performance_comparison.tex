@@ -1,0 +1,134 @@
+
+\begin{table*}[t]
+\caption{
+\textbf{Hybrid models recover teacher performance with few retrieval-critical heads.}
+We report accuracy for \textsc{Hybrid-Llamba-1B} and \textsc{Hybrid-Qwen2-1.5B} as we vary the number of retained attention heads; teacher models and full transformer-to-transformer distillation are shown for reference.
+For each $k$, the hybrid keeps the top-$k$ heads ranked by KV-Retrieval ablation importance, so smaller $k$ retains only the most retrieval-critical G\&A heads.
+Benchmarks are grouped into knowledge-focused and retrieval-heavy tasks (\Cref{bg:benchmarks}).
+Coverage (COV) is computed per group as the ratio of the model and teacher group-mean scores.
+Shaded rows highlight the rapid recovery from $k{=}0$ to $k{=}10$, where coverage above 95\% is treated as sufficient.
+}
+\label{tab:performance_comparison}
+\centering
+\fontsize{7.7}{9.2}\selectfont
+\iftwocolumn{
+\setlength{\tabcolsep}{5pt}
+}{
+\setlength{\tabcolsep}{4.5pt}
+}
+
+\begin{tabular}{l c c c c c c c c c c c c c c}
+\toprule
+\multirow{2}{*}{\textsc{Model}} &
+\multirow{2}{*}{\shortstack{\textsc{\#Att} \\ \textsc{Heads}}} &
+\multicolumn{7}{c}{\textsc{Knowledge-focused}} &
+\multicolumn{6}{c}{\textsc{Retrieval-Heavy}} \\
+\cmidrule(r){3-9} \cmidrule(l){10-15}
+& &
+ARC-C & ARC-E & PIQA & WG & HS & OBQA & \textbf{COV} &
+LMB & MMLU & GSM8K & SWDE & KV-Ret & \textbf{COV} \\
+\midrule
+
+& 0 &
+\cellcolor{gray!10}38.0 & \cellcolor{gray!10}69.3 & \cellcolor{gray!10}74.2 &
+\cellcolor{gray!10}61.7 & \cellcolor{gray!10}61.0 & \cellcolor{gray!10}36.6 &
+\cellcolor{gray!10}\textbf{101.4} &
+\cellcolor{lightblue}50.7 & \cellcolor{lightblue}39.2 & \cellcolor{lightblue}25.1 &
+\cellcolor{lightblue}27.7 & \cellcolor{lightblue}13.2 &
+\cellcolor{lightblue}49.2
+\\
+
+\multirow{5}{*}{\shortstack[l]{\textbf{Hybrid-} \\ \textbf{Llama-1B}}}
+& 5 &
+\cellcolor{gray!10}36.8 & \cellcolor{gray!10}69.4 & \cellcolor{gray!10}73.7 &
+\cellcolor{gray!10}60.8 & \cellcolor{gray!10}58.8 & \cellcolor{gray!10}36.8 &
+\cellcolor{gray!10}\textbf{100.1} &
+\cellcolor{lightblue}53.6 & \cellcolor{lightblue}40.3 & \cellcolor{lightblue}30.0 &
+\cellcolor{lightblue}66.0 & \cellcolor{lightblue}90.0 &
+\cellcolor{lightblue}88.3
+\\
+& 10 &
+\cellcolor{gray!10}37.6 & \cellcolor{gray!10}69.0 & \cellcolor{gray!10}74.6 &
+\cellcolor{gray!10}60.5 & \cellcolor{gray!10}62.0 & \cellcolor{gray!10}36.8 &
+\cellcolor{gray!10}\textbf{101.3} &
+\cellcolor{lightblue}54.2 & \cellcolor{lightblue}42.1 & \cellcolor{lightblue}34.4 &
+\cellcolor{lightblue}71.1 & \cellcolor{lightblue}99.0 &
+\cellcolor{lightblue}\textbf{95.0}
+\\
+& 20 &
+38.2 & 69.3 & 74.5 & 62.9 & 61.1 & 36.5 & \textbf{101.9} &
+55.0 & 43.0 & 34.0 & 72.5 & 99.3 & \textbf{95.8}
+\\
+& 30 &
+39.3 & 69.3 & 75.0 & 61.5 & 62.2 & 38.4 & \textbf{102.9} &
+54.0 & 43.4 & 33.1 & 70.4 & 98.0 & \textbf{94.3}
+\\
+& 40 &
+37.5 & 68.9 & 73.7 & 61.8 & 59.2 & 37.6 & \textbf{100.8} &
+54.0 & 44.0 & 34.0 & 71.1 & 99.4 & \textbf{95.4}
+\\
+& 512 &
+37.8 & 70.1 & 74.4 & 61.7 & 62.7 & 39.4 & \textbf{103.0} &
+56.0 & 45.0 & 35.8 & 75.3 & 99.4 & \textbf{98.2}
+\\
+\midrule
+
+\textsc{Llama-3.2-1B} & 512 &
+38.1 & 68.5 & 74.4 & 59.7 & 60.8 & 34.6 & \textbf{100.0} &
+60.1 & 46.0 & 33.1 & 78.6 & 99.3 & \textbf{100.0}
+\\
+\midrule
+
+\multirow{6}{*}{\shortstack[l]{\textbf{Hybrid-} \\ \textbf{Qwen2-1.5B}}}
+& 0 &
+\cellcolor{gray!10}46.5 & \cellcolor{gray!10}76.3 & \cellcolor{gray!10}75.5 &
+\cellcolor{gray!10}64.0 & \cellcolor{gray!10}65.1 & \cellcolor{gray!10}40.0 &
+\cellcolor{gray!10}\textbf{99.1} &
+\cellcolor{lightblue}53.6 & \cellcolor{lightblue}51.9 & \cellcolor{lightblue}26.8 &
+\cellcolor{lightblue}32.1 & \cellcolor{lightblue}16.0 &
+\cellcolor{lightblue}52.1
+\\
+& 5 &
+\cellcolor{gray!10}47.1 & \cellcolor{gray!10}76.0 & \cellcolor{gray!10}75.8 &
+\cellcolor{gray!10}62.9 & \cellcolor{gray!10}65.7 & \cellcolor{gray!10}40.2 &
+\cellcolor{gray!10}\textbf{99.2} &
+\cellcolor{lightblue}56.6 & \cellcolor{lightblue}53.2 & \cellcolor{lightblue}35.3 &
+\cellcolor{lightblue}78.0 & \cellcolor{lightblue}90.0 &
+\cellcolor{lightblue}90.4
+\\
+& 10 &
+\cellcolor{gray!10}47.1 & \cellcolor{gray!10}75.8 & \cellcolor{gray!10}75.6 &
+\cellcolor{gray!10}63.0 & \cellcolor{gray!10}65.3 & \cellcolor{gray!10}40.4 &
+\cellcolor{gray!10}\textbf{99.0} &
+\cellcolor{lightblue}57.1 & \cellcolor{lightblue}55.4 & \cellcolor{lightblue}40.5 &
+\cellcolor{lightblue}81.0 & \cellcolor{lightblue}100.0 &
+\cellcolor{lightblue}\textbf{96.4}
+\\
+& 20 &
+45.0 & 76.3 & 76.0 & 62.4 & 65.9 & 41.2 & \textbf{98.9} &
+57.5 & 56.3 & 40.5 & 81.3 & 100.0 & \textbf{96.9}
+\\
+& 30 &
+45.9 & 76.4 & 76.1 & 63.4 & 66.1 & 41.2 & \textbf{99.5} &
+58.0 & 57.0 & 43.1 & 81.6 & 100.0 & \textbf{98.1}
+\\
+& 336 &
+48.2 & 77.6 & 75.9 & 63.6 & 67.5 & 40.0 & \textbf{100.5} &
+60.1 & 59.8 & 42.6 & 81.4 & 100.0 & \textbf{99.3}
+\\
+\midrule
+
+\textsc{Qwen2-1.5B} & 336 &
+46.4 & 76.6 & 75.9 & 63.3 & 68.2 & 40.4 & \textbf{100.0} &
+60.0 & 60.1 & 43.8 & 82.5 & 100.0 & \textbf{100.0}
+\\
+
+\bottomrule
+\end{tabular}
+\end{table*}
+
+
+
+
+
+

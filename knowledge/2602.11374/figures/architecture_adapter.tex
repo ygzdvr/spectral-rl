@@ -1,0 +1,21 @@
+\newcommand{\AdapterCaption}{%
+\textbf{Transformer-SSM Integration.}
+We selectively replace attention heads with SSMs. To ensure distributional alignment, we normalize the remaining \textbf{concatenated head states} to match the mean and variance of the SSM output \textbf{before the final projection} (\textit{Static LayerNorm} in the figure). This parameter-free step stabilizes hybrid integration. Code in \Cref{app:adapter}.%
+}
+
+\iftwocolumn{
+\begin{figure}
+    \includegraphics[width=0.55\textwidth, trim=40mm 70mm 12mm 60mm, clip]{assets/adapter_architecture.pdf}
+    \caption{\AdapterCaption}
+    \label{fig:architecture_adapter}
+\end{figure}
+}{
+\begin{wrapfigure}{r}{0.5\textwidth}
+    \centering
+    \vspace{-5pt}
+    \includegraphics[width=0.55\textwidth, trim=40mm 70mm 12mm 60mm, clip]{assets/adapter_architecture.pdf}
+    \caption{\AdapterCaption}
+    \label{fig:architecture_adapter}
+    \vspace{-30pt}
+\end{wrapfigure}
+}

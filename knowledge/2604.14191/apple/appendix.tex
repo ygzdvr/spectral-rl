@@ -1,0 +1,452 @@
+\clearpage
+\section{Additional results and implementation details}
+
+\subsection{Expanded Results}
+\label{app::additional_results}
+
+\begin{summarybox}
+In this section we expand the results in \cref{sec::results} and find that:
+\begin{itemize}
+    % \item \tcr{Results shown in \cref{tab::varying_mamba_comp,tab::token_budget_alloc,tab::scaling_distil_tokens} are very stable as the standard deviation when running 100,000 bootstrap repetitions is between $0.35$ and $1.30$, as shown in \cref{tab::eval_baselines_exp}.}
+    \item Increasing the scale of the architectures (from 160M, to 410M and 1B) reduces PPL and increases all other performances, as shown in~\cref{tab::scaling_baselines_exp}.
+    \item Even though stage 2 provides the larger benefits in decreasing overall PPL, the role of stage 1 is key in improving performance, as shown in \cref{fig::plot_val_ppl}.
+\end{itemize}
+
+
+\end{summarybox}
+
+In this section we expand upon the results provided in \cref{sec::results}.
+Particularly, \cref{tab::eval_baselines_exp} collects the results in \cref{tab::varying_mamba_comp,tab::token_budget_alloc,tab::scaling_distil_tokens}, and reports also their associated standard error over 100,000 bootstrap repetitions (as per default \texttt{lm-eval} settings\footnote{LM harness evaluation estimates the Standard Error of the Mean (SEM) using bootstrap resampling: it repeatedly samples a set of multiple choice questions (for a specified number of bootstrap iterations, 100K in our case) and then calculates the SEM of the metric scores obtained from these samples. Relevant code for this error computation can be found in \href{https://github.com/EleutherAI/lm-evaluation-harness/blob/c5acce0c7485a3bc8cbb7d80bf6a577a6922bafa/lm_eval/api/metrics.py\#L445}{\texttt{https://github.com/EleutherAI/lm-evaluation-harness}}.}). Overall, standard deviation remains low across all tasks, indicating their robustness.
+
+
+\begin{table*}[b!]
+\caption{Results from experiments in \cref{sec::results}, including standard error for LM evaluations.}
+\label{tab::eval_baselines_exp}
+\small
+\centering
+\resizebox{\textwidth}{!}{
+\begin{tabular}{l *{10}{c<{\hspace{-7pt}}}}
+% \begin{tabular}{l ccccc} % extra spacing for PPL
+    \toprule
+    Model (1B) & $\uparrow$~Arc-C &Arc-E  &SIQA &PiQA
+    &Lambada &BoolQ &RACE &LogiQA &WinoG & HSwag\\
+    \midrule
+    Pythia(Teacher)                    & 27.05\tiny{1.30} & 56.99\tiny{1.02} & 39.87\tiny{1.11} & 70.73\tiny{1.06} & 42.07\tiny{0.69} & 60.82\tiny{0.85} & 32.92\tiny{1.45} & 22.12\tiny{1.62} & 53.43\tiny{1.40} & 47.16\tiny{0.50}\\% & 23.14\tiny{0.36} & 43.54\\\\
+    \midrule
+    \multicolumn{6}{l}{\textcolor{black!50}{\textit{Architecture ablations}}}\\
+    Hedgehog baseline                  & 26.45\tiny{1.29} & 52.74\tiny{1.02} & 38.38\tiny{1.10} & 68.01\tiny{1.09} & 30.60\tiny{0.64} & 54.80\tiny{0.87} & 30.43\tiny{1.42} & 21.66\tiny{1.62} & 50.91\tiny{1.41} & 40.79\tiny{0.49}\\ % & 23.05 & 41.73\\
+    +SSM                               & 26.54\tiny{1.29} & 52.90\tiny{1.02} & 38.02\tiny{1.10} & 68.23\tiny{1.09} & 31.24\tiny{0.65} & 55.63\tiny{0.87} & 30.05\tiny{1.42} & 22.73\tiny{1.64} & 51.38\tiny{1.40} & 40.77\tiny{0.49}\\ % & 23.04 & 41.75\\
+    \hspace{3pt}+Conv                  & 26.62\tiny{1.29} & 52.74\tiny{1.02} & 38.28\tiny{1.10} & 68.93\tiny{1.08} & 31.63\tiny{0.65} & 55.84\tiny{0.87} & 30.14\tiny{1.42} & 22.43\tiny{1.64} & 51.78\tiny{1.40} & 40.74\tiny{0.49}\\ % & 23.17 & 41.95\\
+    \band\hspace{6pt}+Gate(HedgeMamba) & 26.19\tiny{1.28} & 53.11\tiny{1.02} & 39.56\tiny{1.11} & 68.77\tiny{1.08} & 32.16\tiny{0.65} & 57.61\tiny{0.86} & 31.00\tiny{1.43} & 24.42\tiny{1.69} & 50.99\tiny{1.40} & 41.81\tiny{0.49}\\ % & 23.16 & 42.16\\
+    \midrule
+    \multicolumn{6}{l}{\textcolor{black!50}{\textit{Sensitivity: token allocation -- stage1 / stage2 (\%) split}}}\\
+    100 / 0                            & 25.85\tiny{1.28} & 48.70\tiny{1.03} & 36.34\tiny{1.09} & 66.49\tiny{1.10} & 12.12\tiny{0.45} & 61.47\tiny{0.85} & 27.27\tiny{1.38} & 20.58\tiny{1.60} & 50.83\tiny{1.40} & 26.14\tiny{0.48}\\ % & 22.95 & 40.06 \\
+    90 / 10                            & 25.00\tiny{1.27} & 52.06\tiny{1.03} & 38.69\tiny{1.10} & 68.93\tiny{1.08} & 28.08\tiny{0.65} & 56.15\tiny{0.87} & 30.24\tiny{1.43} & 22.43\tiny{1.59} & 51.14\tiny{1.40} & 39.69\tiny{0.49}\\ % & 23.20 & 41.58 \\
+    75 / 25                            & 26.71\tiny{1.29} & 52.31\tiny{1.02} & 38.59\tiny{1.10} & 69.26\tiny{1.08} & 30.66\tiny{0.65} & 60.61\tiny{0.87} & 30.24\tiny{1.43} & 20.58\tiny{1.61} & 49.96\tiny{1.40} & 41.02\tiny{0.49}\\ % & 23.12 & 42.00 \\
+    50 / 50                            & 26.19\tiny{1.28} & 53.11\tiny{1.02} & 39.56\tiny{1.11} & 68.77\tiny{1.08} & 32.16\tiny{0.65} & 57.61\tiny{0.86} & 31.00\tiny{1.43} & 24.42\tiny{1.69} & 50.99\tiny{1.40} & 41.81\tiny{0.49}\\ % & 23.16 & 42.16 \\
+    25 / 75                            & 26.19\tiny{1.28} & 53.91\tiny{1.02} & 39.71\tiny{1.11} & 68.93\tiny{1.08} & 31.90\tiny{0.64} & 55.41\tiny{0.85} & 30.81\tiny{1.42} & 21.35\tiny{1.60} & 51.30\tiny{1.41} & 41.59\tiny{0.49}\\ % & 22.86 & 42.32 \\
+    \band10 / 90                       & 27.13\tiny{1.30} & 53.66\tiny{1.02} & 39.76\tiny{1.11} & 68.72\tiny{1.08} & 32.31\tiny{0.63} & 55.20\tiny{0.87} & 30.91\tiny{1.42} & 20.89\tiny{1.64} & 52.17\tiny{1.40} & 41.87\tiny{0.49}\\ % & 23.32 & 42.52 \\
+    0 / 100                            & 26.11\tiny{1.28} & 50.67\tiny{1.03} & 37.31\tiny{1.09} & 67.03\tiny{1.10} & 27.61\tiny{0.62} & 54.01\tiny{0.87} & 30.33\tiny{1.42} & 21.35\tiny{1.61} & 50.51\tiny{1.41} & 40.25\tiny{0.49}\\ % & 23.38 & 40.90 \\
+    \midrule
+    \multicolumn{6}{l}{\textcolor{black!50}{\textit{Scaling: overall token budget}}}\\
+    1B                                 & 26.19\tiny{1.28} & 52.27\tiny{1.03} & 38.74\tiny{1.10} & 67.68\tiny{1.09} & 27.32\tiny{0.61} & 57.49\tiny{0.87} & 29.76\tiny{1.41} & 20.43\tiny{1.58} & 52.25\tiny{1.40} & 40.67\tiny{0.49}\\
+    2B                                 & 25.94\tiny{1.28} & 51.05\tiny{1.03} & 38.79\tiny{1.10} & 69.04\tiny{1.08} & 29.30\tiny{0.63} & 56.45\tiny{0.87} & 29.57\tiny{1.41} & 23.04\tiny{1.65} & 51.85\tiny{1.40} & 40.29\tiny{0.49}\\
+    3B                                 & 25.09\tiny{1.27} & 52.69\tiny{1.02} & 38.43\tiny{1.10} & 69.10\tiny{1.08} & 30.56\tiny{0.64} & 56.57\tiny{0.87} & 29.28\tiny{1.41} & 23.04\tiny{1.65} & 51.93\tiny{1.40} & 41.03\tiny{0.49}\\
+    \band10                            & 27.13\tiny{1.30} & 53.66\tiny{1.02} & 39.76\tiny{1.11} & 68.72\tiny{1.08} & 32.31\tiny{0.63} & 55.20\tiny{0.87} & 30.91\tiny{1.42} & 20.89\tiny{1.64} & 52.17\tiny{1.40} & 41.87\tiny{0.49}\\ % & 23.32 & 42.52 \\
+    % % Pythia-1B (Teacher) & 27.04 & 56.98 & 39.86 & 70.72 & 23.13\\
+    % Pythia (Teacher) & 27.05\tiny{1.30} & 56.99\tiny{1.02} & 39.87\tiny{1.11} & 70.73\tiny{1.06} & 23.14\tiny{0.36}\\
+    % \midrule
+    % \multicolumn{6}{l}{\textcolor{black!50}{\textit{Architecture ablations}}}\\
+    % % Hedgehog baseline & 26.45\tiny{2.44} & 52.74 & 38.38 & 68.01 & 23.05\\
+    % Hedgehog baseline & 26.45\tiny{1.29} & 52.74\tiny{1.02} & 38.38\tiny{1.10} & 68.01\tiny{1.09} & 23.05\tiny{0.36}\\
+    % % \hspace{1em}+ SSM & 26.54 & 52.90 & 38.02 & 68.23 & 23.04\\
+    % +SSM & 26.54\tiny{1.29} & 52.90\tiny{1.02} & 38.02\tiny{1.10} & 68.23\tiny{1.09} & 23.04\tiny{0.35}\\
+    % % \hspace{2em}+ Conv & 26.62 & 52.74 & 38.28 & 68.93 & 23.17\\
+    % \hspace{3pt}+Conv & 26.62\tiny{1.29} & 52.74\tiny{1.02} & 38.28\tiny{1.10} & 68.93\tiny{1.08} & 23.17\tiny{0.36}\\
+    % % \band\hspace{3em}+ Gate (HedgeMamba) & 26.19 & 53.11 & 39.56 & 68.77 & 23.16\\
+    % \band\hspace{6pt}+Gate (HedgeMamba) & 26.19\tiny{1.28} & 53.11\tiny{1.02} & 39.56\tiny{1.11} & 68.77\tiny{1.08} & 23.16\tiny{0.36}\\
+    % \midrule
+    % \multicolumn{6}{l}{\textcolor{black!50}{\textit{Sensitivity: token allocation -- stage1 / stage2 (\%) split}}}\\
+    % % 100 / 0 & 25.85 & 48.70 & 36.34 & 66.49 & 22.95 \\
+    % 100 / 0 & 25.85\tiny{1.28} & 48.70\tiny{1.03} & 36.34\tiny{1.09} & 66.49\tiny{1.10} & 22.95\tiny{0.35}\\
+    % % 90 / 10 & 25.00 & 52.06 & 38.69 & 68.93 & 23.20\\
+    % 90 / 10 & 25.00\tiny{1.27} & 52.06\tiny{1.03} & 38.69\tiny{1.10} & 68.93\tiny{1.08} & 23.20\tiny{0.36}\\
+    % % 75 / 25 & 26.71 & 52.31 & 38.59 & 69.26 & 23.12\\
+    % 75 / 25 & 26.71\tiny{1.29} & 52.31\tiny{1.02} & 38.59\tiny{1.10} & 69.26\tiny{1.08} & 23.12\tiny{0.36}\\
+    % % 50 / 50 & 26.19 & 53.11 & 39.56 & 68.77 & 23.16 \\ 
+    % 50 / 50 & 26.19\tiny{1.28} & 53.11\tiny{1.02} & 39.56\tiny{1.11} & 68.77\tiny{1.08} & 23.16\tiny{0.36}\\
+    % % 25 / 75 & 26.19 & 53.91 & 39.71 & 68.93 & 22.86\\
+    % 25 / 75 & 26.19\tiny{1.28} & 53.91\tiny{1.02} & 39.71\tiny{1.11} & 68.93\tiny{1.08} & 22.86\tiny{0.35}\\
+    % % \band 10 / 90 & 27.13 & 53.66 & 39.76 & 68.72 & 23.32\\
+    % \band 10 / 90 & 27.13\tiny{1.30} & 53.66\tiny{1.02} & 39.76\tiny{1.11} & 68.72\tiny{1.08} & 23.32\tiny{0.36}\\
+    % % 0 / 100 & 26.11 & 50.67 & 37.31 & 67.03 & 23.38 \\
+    % 0 / 100 & 26.11\tiny{1.28} & 50.67\tiny{1.03} & 37.31\tiny{1.09} & 67.03\tiny{1.10} & 23.38\tiny{0.36}\\
+    % \midrule
+    % \multicolumn{6}{l}{\textcolor{black!50}{\textit{Scaling: overall token budget}}}\\
+    % % 1B & 25.85 & 50.80 & 38.12 & 67.62 & 22.97\\
+    % 1B & 25.85\tiny{1.28} & 50.80\tiny{1.03} & 38.13\tiny{1.10} & 67.63\tiny{1.09} & 22.97\tiny{0.35}\\
+    % % 2B & 26.53 & 52.86 & 38.63 & 69.15 & 23.09\\
+    % 2B & 26.54\tiny{1.29} & 52.86\tiny{1.02} & 38.64\tiny{1.10} & 69.15\tiny{1.08} & 23.10\tiny{0.36}\\
+    % % 3B & 26.70 & 51.68 & 38.48 & 69.09 & 23.05\\
+    % 3B & 26.71\tiny{1.29} & 51.68\tiny{1.03} & 38.49\tiny{1.10} & 69.10\tiny{1.08} & 23.06\tiny{0.36}\\
+    % \band 10B & 26.19\tiny{1.28} & 53.91\tiny{1.02} & 39.71\tiny{1.11} & 68.93\tiny{1.08} & 22.86\tiny{0.35}\\
+    \bottomrule
+\end{tabular}}
+\end{table*}
+
+
+In \cref{tab::scaling_baselines_exp} we report an additional analysis on the performance of our distillation procedure when applied to models of various sizes (160M and 410M, on top of our already-presented 1B results). Overall, the results confirms the trend of HedgeMamba consistently showing improvements over the Hedgehog approach.
+
+\begin{table*}[t!]
+\caption{Scaling analysis with respect to model size.}
+\label{tab::scaling_baselines_exp}
+\tiny
+\centering
+\resizebox{\textwidth}{!}{
+\begin{tabular}{ll<{\hspace{-5pt}} c<{\hspace{-5pt}} *{10}{c<{\hspace{-7.5pt}}}} % extra spacing for PPL
+    \toprule
+    &Model & $\downarrow$~PPL  & $\uparrow$~Arc-C & Arc-E  & SIQA & PiQA
+    &Lambada &BoolQ &RACE &LogiQA &WinoG & HSwag \\
+    \midrule
+    % & MMLU & AVG\\
+    \multirow{2}{*}{\rotatebox{90}{160M}} 
+    & Pythia(Teacher)    & 39.38 & 23.63 & 43.64 & 36.75 & 62.30 & 22.38 & 56.88 & 28.71 & 19.05 & 51.22 & 30.28\\
+    &Hedgehog (Baseline) & 35.95 & 18.26 & 42.47 & 37.05 & 61.15 & 14.48 & 59.66 & 26.41 & 21.04 & 50.43 & 28.93\\
+    &HedgeMamba (Ours)   & 26.84 & 23.04 & 43.27 & 37.36 & 60.88 & 16.34 & 57.68 & 26.03 & 19.35 & 51.07 & 29.71\\
+    \midrule
+    \multirow{2}{*}{\rotatebox{90}{410M}} 
+    & Pythia(Teacher)    & 16.50 & 24.32 & 51.89 & 38.95 & 66.70 & 36.60 & 60.58 & 30.72 & 21.97 & 53.27 & 40.62\\
+    &Hedgehog (Baseline) & 17.66 & 19.97 & 47.31 & 37.97 & 65.23 & 24.04 & 48.44 & 28.04 & 19.35 & 50.28 & 34.63\\
+    &HedgeMamba (Ours)   & 16.48 & 23.81 & 49.54 & 38.69 & 64.69 & 25.91 & 51.68 & 28.42 & 21.35 & 52.80 & 36.28\\
+    \midrule
+    \multirow{2}{*}{\rotatebox{90}{1B}}
+    &Pythia (Teacher)    & 13.86 & 27.04 & 56.98 & 39.86 & 70.72 & 42.07 & 60.82 & 32.92 & 22.12  & 53.43 & 47.16\\% & 23.13 & 43.54\\
+    &Hedgehog (Baseline) & 14.89 & 26.45 & 52.74 & 38.38 & 68.01 & 30.60 & 54.80 & 30.43 & 21.65  & 50.91 & 40.79\\% & 23.05 & 41.73\\
+    &HedgeMamba (Ours)   & 14.11 & 27.13 & 53.66 & 39.76 & 68.72 & 32.31 & 55.20 & 30.91 & 20.89  & 52.17 & 41.87\\% & 23.32 & 42.52 \\
+    \bottomrule
+\end{tabular}}
+% \begin{tabular}{ll c *6{c<{\hspace{-7pt}}}} % extra spacing for PPL
+%     \toprule
+%     & Model & $\downarrow$~PPL  & $\uparrow$~Arc-C & $\uparrow$~Arc-E  & $\uparrow$~SIQA & $\uparrow$~PiQA & $\uparrow$~MMLU\\
+%     \midrule
+%     \multirow{3}{*}{\rotatebox{90}{160M}} 
+%     &Pythia (Teacher)      &       & & & &\\
+%     &Hedgehog (Baseline)   & 35.95 & & & &\\
+%     &HedgeMamba (Ours)     & 26.84 & & & &\\
+%     \midrule
+%     \multirow{3}{*}{\rotatebox{90}{410M}} 
+%     &Pythia (Teacher)      &       & & & &\\
+%     &Hedgehog (Baseline)   & 17.66 & & & &\\
+%     &HedgeMamba (Ours)     & 16.48 & & & &\\
+%     \midrule
+%     \multirow{3}{*}{\rotatebox{90}{1B}}
+%     &Pythia (Teacher)      & 13.86 & 27.05 & 56.99 & 39.87 & 70.73 & 23.14\\
+%     &Hedgehog (Baseline)   & 14.89 & 26.45 & 52.74 & 38.38 & 68.01 & 23.05\\
+%     &HedgeMamba (Ours)     & 14.11 & 26.19 & 53.11 & 39.56 & 68.77 & 23.16\\
+%     % \midrule
+%     % HedgeHog & \\
+%     % \tcr{MOHAWK?} & \\
+%     % \midrule
+%     % HedgeHog++ (Ours) & \\
+%     % HedgeHog-Mamba (Ours) & \\ 
+%     \bottomrule
+% \end{tabular}
+\end{table*}
+
+
+
+
+\begin{figure}[b!]
+\centering
+\includegraphics[width=0.7\linewidth]{neurips2025/img/plot_val_ppl.png}
+\caption{Visualizing evolution of validation perplexity during stage 2 training, for different stage1/stage2 token allocation splits. $\blacklozenge$ indicates the PPL value at completion of stage 1. All sensitivity studies were run for 200K training steps, corresponding to roughly 10B tokens.}
+\label{fig::plot_val_ppl}
+\end{figure}
+
+\Cref{fig::plot_val_ppl} provides the detailed evolution of the validation perplexity during training, for the token allocation splits discussed in \cref{tab::token_budget_alloc}.
+As a reminder, we train for a total 200K steps: each train step uses 49,200 tokens, so that the total number of tokens used in training are 49,200$\times$200,000=9,840,000,000 $\approx$ 10B.
+The training steps are allocated between the first and second stage of our recipe in \cref{sec:recipe} depending on the split considered: for instance, a 10/90 split signifies that 10\% of the training steps (i.e. 20K steps) are used for stage 1 and 90\% (180K steps) for stage 2.
+From \cref{fig::plot_val_ppl} we can infer that, even though stage 2 provides the larger benefits in decreasing overall PPL, the role of stage 1 is key in improving performance. Allocating all training tokens to stage 2, in fact, causes PPL to stall at a much higher value than if we allocated even a small fraction (with as small as 10\% giving the best results) also to stage 1.
+
+\subsection{Implementation Details}
+\label{app::implementation_details}
+We use PyTorch with Distributed Data Parallel with mixed precision (bfloat16) for training. For our implementation of the HedgeMamba layer in \cref{fig::schematics_stages}, we directly adapt the Mamba code, while still leveraging their hardware-aware CUDA selective scan, as to not sacrifice efficiency. We point out that Mamba selective scan implementation, albeit perfectly parallel, imposes a hard-cap of $256$ on model dimension \citep{mambahardcapissue}, forcing serialization for larger values. In our experiments we reach 2048, resulting in inflated figures ($>8\times$) for our training times (around 12d 9h on a 8xA100 node to distill 10B tokens using a 1B model). We refer then to distillation token budget as a more reliable metric for our procedure cost (see the corresponding code in \cref{app::pseudocode}). 
+
+We use the teacher models implementations and pretrained weights directly from the HuggingFace Transformers library~\citep{wolf-etal-2020-transformers}.
+Student models are implemented by swapping the softmax Attention modules from the teacher with Mamba Mixer modules from~\cite{gu2023mamba}, equipped with the Hedgehog feature maps from~\cite{zhang2024hedgehog}. 
+
+All the models are distilled on a compute node with 8 NVIDIA A100 GPUs. We use AdamW optimizer ($\beta_1=0.9$, $\beta_2=0.95$) with linear warm-up and cosine decay to 0.1$\times$ peak LR schedule in our distillation procedure. Empirically, for models of size 1B, a peak learning rate of 0.01 was found to be suitable for stage 1, while a learning rate in the 1e-5 range worked best for stage 2. Following prior work~\citep{gu2023mamba, dao2024transformers}, we use gradient clipping of 1.0 and weight decay 0.1. 
+
+
+\section{Additional Architecture details}
+\label{app::additional_details}
+
+\subsection{Full architectures schematics}
+% For reference, the diagrams in \cref{fig::schematics} describe the complete architectures discussed in this project. The Pythia Transformer \cite{biderman2023pythia}, which is the teacher model used throughout our experiments, appears on the left. The original Mamba architecture \cite{gu2023mamba} is reported on the right. Notice how in both architectures the main components are a sequence mixer (Attention for the Transformer, and the SSM Mixer for Mamba) interwoven with MLPs (in Mamba, this role is covered by the gate branch). In the middle of \cref{fig::schematics}, acting as a bridge between the Transformer and Mamba architectures, we illustrate the HedgeMamba hybrid we proposed and used as student in this work: most of the architecture is inherited directly from Pythia, but the sequence mixer is substituted with a combination of Hedgehog and components from Mamba.
+
+For reference, the diagrams in \cref{fig::schematics} describe the complete architectures discussed in this project. The Pythia Transformer \cite{biderman2023pythia}, which is the teacher model used throughout our experiments, appears on the top. The original Mamba architecture \cite{gu2023mamba} is reported on the bottom right. Notice how in both architectures the main components are a sequence mixer (Attention for the Transformer, and the SSM Mixer for Mamba) interwoven with MLPs (in Mamba, this role is covered by the gate branch). In the bottom left, we can see how the Hedgehog block attains Attention linearization. Finally, in the bottom-middle of \cref{fig::schematics}, acting as a bridge between the Hedgehog and Mamba architectures, we illustrate the HedgeMamba hybrid we proposed and used as student in this work: most of the architecture is inherited directly from Pythia, but the sequence mixer is substituted with a combination of Hedgehog and components from Mamba.
+
+
+% \begin{figure}[h!]
+%     \centering
+%     % \includegraphics[width=\linewidth,trim={5cm 3cm 3cm 3cm},clip]{neurips2025/img/hedgemamba-model.pdf}
+%     \includegraphics[width=\linewidth,clip]{neurips2025/img/full_arch.pdf}
+% \caption{Schematics of architectures discussed in this project. From left to right: Pythia Transformer, HedgeMamba, and Mamba.}
+% \label{fig::schematics}
+% \end{figure}
+
+
+\begin{figure}[b!]
+    \centering
+    \begin{minipage}{\linewidth}
+        \centering
+        \includegraphics[width=0.325\linewidth,trim={4cm 2cm 60cm 3cm},clip]{neurips2025/img/transformer.pdf}
+        \par\vspace{1.5em}
+        % \textbf{Figure 1: Main Figure at the Top} % Manual description/title
+    \end{minipage}
+    % \vspace{10em}
+    \begin{minipage}[b]{0.325\linewidth} % Allocate 30% of text width for this figure
+        \centering
+        \includegraphics[width=\linewidth,trim={4cm 2cm 60cm 3cm},clip]{neurips2025/img/hedgehog.pdf}
+    \end{minipage}
+    \hfill
+    \begin{minipage}[b]{0.325\linewidth} % Allocate 30% of text width for this figure
+        \centering
+        \includegraphics[width=\linewidth,trim={4cm 2cm 60cm 3cm},clip]{neurips2025/img/hedgemamba.pdf}
+    \end{minipage}
+    \hfill
+    \begin{minipage}[b]{0.325\linewidth} % Allocate 30% of text width for this figure
+        \centering
+        \includegraphics[width=\linewidth,trim={4cm 2cm 60cm 3cm},clip]{neurips2025/img/mamba.pdf}
+    \end{minipage}
+\caption{Schematics of architectures discussed in this project. Top: Pythia Transformer. Bottom, from left to right: Hedgehog, HedgeMamba, and Mamba.}
+\label{fig::schematics}
+\end{figure}
+
+
+
+\subsection{Initialization of Mamba parameters in stage 2}
+\label{app::hedgemamba_initialization}
+A distinguishing feature of Mamba consists in its ability to prescribe a learnable causal mask \cite{dao2024transformers} via its state matrix $\bb{\Lambda}$ \cref{eqn:ssm_unrolled}. On top of this, the Mamba block also contains a short sequence-wise convolution and a gate branch. All these features contribute to set Mamba apart from other Linear Attention alternatives. We only leverage these three additional components in the second stage of our distillation method, while in the first stage we freeze them and make sure that they have no effect on the block output (see also the schematics in \cref{fig::schematics_stages}). This can be achieved by an opportune parameter initialization, described next.
+
+\paragraph{State matrix}
+The state matrix $\bb{\Lambda}$ in Mamba is obtained by exponentiating a product of two parameters: a rate-of-decay $\lambda\in\mathbb{R}^{N\times d}$ and a time-step $\Delta=\Delta(\bb{X})\in\mathbb{R}^{N}$. In particular, the latter is recovered by applying an MLP to the input $\bb{X}\in\mathbb{R}^{L\times d}$: two linear applications with weights and biases $(\bb{W}_d,\bb{b}_d)\in\mathbb{R}^{d\times d_r}\times\mathbb{R}^{d_r}$ and $(\bb{W}_u,\bb{b}_u)\in\mathbb{R}^{d_r\times N}\times\mathbb{R}^{N}$, respectively, followed by a \texttt{SoftPlus} nonlinearity. The overall formula is given by
+\begin{equation}
+    \bb{\Lambda}_l = e^{-\lambda\odot(\Delta_l\otimes\bb{1}^\top)},
+    \quad\text{with}\quad
+    \Delta_l=\text{\texttt{SoftPlus}}((\bb{X}_{l,:}\bb{W}_d+\bb{b}_d)\bb{W}_u+\bb{b}_u),
+    \qquad\forall l=1\dots L.
+\end{equation}
+We reduce the operation to identity by imposing $\lambda\equiv\bb{0}$. Notice that $\Delta_l$ also affects the definition of $\bb{B}$ in \cref{eqn:ssm_unrolled}: to nullify its effect, we must have $\Delta_l\equiv\bb{1}$. To this end, we also impose $\bb{W}_u\equiv\bb{0}$ and $\bb{b}_u\equiv\text{\texttt{SoftPlus}}^{-1}(1)\cdot\bb{1}\approx 0.541324\cdot\bb{1}$.
+
+\paragraph{Convolution}
+The convolution component applies the following operation: given an input $\bb{X}\in\mathbb{R}^{L\times d}$, and its kernel weights $\bb{W}\in\mathbb{R}^{\kappa\times d}$ (for a kernel of size $\kappa$) and biases $\bb{b}\in\mathbb{R}^d$, the output is given by:
+\begin{equation}
+    \bb{Y}_{l,:} = \bb{b} + \sum_{i=1}^{\kappa} \bb{W}_{i,:}\odot\bb{X}_{l-\kappa+i,:} \, .
+\end{equation}
+To collapse this to the identity operation, it suffices then to pick $\bb{b}\equiv\bb{0}$, $\bb{W}_{\kappa,:}\equiv\bb{1}$, and $\bb{W}_{i\neq\kappa,:}\equiv\bb{0}$. Notice that in the original Mamba block, the convolution is followed by a nonlinearity, which acts before the SSM mixing layer. In our architecture, we remove this nonlinearity, on the ground that it is already subsumed by the Hedgehog MLP \cref{eqn:hedgehog_MLP}.
+
+\paragraph{Gate}
+The gate branch, on the other hand, consists of a linear layer (of weights $\bb{W}\in\mathbb{R}^{d\times d}$ and biases $\bb{b}\in\mathbb{R}^d$), followed by a \texttt{SiLU} nonlinearity. The output is then element-wise multiplied by the output of the SSM mixer (here denoted as $\bb{X}_{SSM}$). Overall, this amounts to
+\begin{equation}
+    \bb{Y} = \bb{X}_{SSM}\odot\text{\texttt{SiLU}}(\bb{X}\bb{W}+\bb{b}).
+\end{equation}
+To obtain the identity, then, it suffices to set $\bb{W}\equiv\bb{0}$, and $\bb{b}=\text{\texttt{SiLU}}^{-1}(1)\cdot\bb{1}\approx 1.27846\cdot\bb{1}$.
+
+
+
+
+
+\newpage
+\section{Pseudocode}
+\label{app::pseudocode}
+Here we provide pseudocode for the application of the forward pass of the student model used in our experiments.
+
+More in detail, \cref{code::pymamba_layer} reports the implementation of the whole adapted Pythia block \cite{biderman2023pythia}. As in the original Pythia model, the flow of operations in this block is split into two branches (see also \cref{fig::schematics}). On the one hand, we have an MLP with pre-normalization; on the other, the vanilla Attention layer is substituted with the hybrid HedgeMamba layer described in \cref{sec:recipe:stage2}.
+
+
+\begin{listing}[b!]
+\begin{minted}[fontsize=\small]{python} 
+# --- modified pythia layer powered by hedge-mamba module --- #
+class HedgeMambaLayer(GPTNeoXLayer):
+    def __init__(
+        self,
+        config: PretrainedConfig,
+    ):
+        super().__init__(config)  # standard pythia layer init
+        self.mixer_config = mixer_config
+        # overwrite attention module with mamba-mixer
+        self.attention = HedgeMambaMixer(config)
+
+    def forward(
+        self,
+        hidden_states: torch.FloatTensor,
+        cache_params: Optional[MambaCache] = None,
+    ):
+        # attention stream
+        attn_output = self.input_layernorm(hidden_states)
+        attn_output = self.attention(attn_output, cache_params=cache_params)
+        attn_output = self.post_attention_dropout(attn_output)
+
+        # mlp stream
+        mlp_output = self.mlp(self.post_attention_layernorm(hidden_states))
+        mlp_output = self.post_mlp_dropout(mlp_output)
+
+        # pythia layer with parallel MLP and attention streams
+        # pseudocode: x = x + attn(ln1(x)) + mlp(ln2(x))
+        hidden_states = hidden_states + attn_output + mlp_output
+        return hidden_states
+\end{minted}
+\caption{Implementation of our \texttt{PyMambaLayer}, which replaces the Softmax Attention module in the Pythia Transformer with our \texttt{HedgeMamba} mixer. Code for the latter is provided in \cref{code::hedgemamba}.}
+\label{code::pymamba_layer}
+\end{listing}
+
+
+HedgeMamba is the core module introduced in our work, and pseudocode for its implementation is detailed in \cref{code::hedgemamba}. Its code blueprint closely follows the one for the Mamba SSM mixer \cite{gu2023mamba}, including a gate branch and a short convolution before the mixer application, but presents three main differences: (i) the SSM parameters $\bb{B},\bb{C}$ (covering the roles of \emph{keys} and \emph{queries} in Linear Attention) are further modified according to the Hedgehog map; (ii) the input to the SSM is mapped through an additional linear layer to recover the \emph{values} in the linearized version of Attention; (iii) the SSM hidden state is expanded to accommodate for normalization terms, as per \cref{eqn:state_expansion}.
+
+
+\begin{listing}[t!]
+\begin{minted}[fontsize=\small]{python} 
+# --- hedge-mamba mixer module --- #
+class HedgeMambaMixer(nn.Module):
+    def __init__(self, config):
+        super().__init__()
+        self.hidden_size_per_head = config.hidden_size // config.num_attention_heads
+        
+        # from mamba
+        # state_size == hidden_size to mimic attention
+        self.gate_proj = nn.Linear(config.hidden_size, config.hidden_size)
+        self.conv1d = nn.Conv1d(config.hidden_size, hidden_size)
+        self.x_proj = nn.Linear(
+            config.hidden_size, config.time_step_rank + config.hidden_size * 2
+        )
+        A = nn.Parameter(self.init_A(config))
+        self.dt_proj = nn.Linear(config.time_step_rank, self.hidden_size_per_head)
+        self.out_proj = nn.Linear(config.hidden_size, config.hidden_size)
+
+        # additional projections to replicate linear attention
+        self.v_proj = nn.Linear(config.hidden_size, config.hidden_size)  # values
+        self.hhog_q = HedgehogProjection(config, self.hidden_size_per_head)  # hedgehog
+        self.hhog_k = HedgehogProjection(config, self.hidden_size_per_head)
+        self.rotary_ndims = int(self.hidden_size_per_head * config.rotary_pct)
+        self._init_rope()  # rope positional encoding
+        
+    def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        gate = F.silu(self.gate_proj(hidden_states))
+        hidden_states = self.conv1d(hidden_states)
+
+        # linear proj to recover SSM parameters
+        dt, B, C = torch.split(self.x_proj(hidden_states),
+                                [time_rank, state_size, state_size],
+                                dim=-1)
+
+        # apply hedgehog feature map
+        B = self.hhog_k(B.view(batch_size, seq_len, num_heads, hidden_size_per_head))
+        C = self.hhog_q(C.view(batch_size, seq_len, num_heads, hidden_size_per_head)) 
+
+        # rope positional encoding as in pythia
+        C = self.rotary_emb(C, seq_len=C.shape[1])  # equivalent to Q from attention
+        B = self.rotary_emb(B, seq_len=B.shape[1])  # equivalent to K from attention
+
+        # value projection
+        V = self.v_proj(hidden_states)
+
+        # duplicate for score normalization as in attention
+        A = torch.cat([self.A, self.A], dim=0)
+        dt = torch.cat([dt, dt], dim=1)
+        V = torch.cat([V, torch.ones_like(V)], dim=1)
+
+        # leverage Mamba SSM mixer
+        scan_outputs = selective_scan_fn(V, dt, A, B, C)
+
+        # apply normalization and gate
+        scan_outputs = gate * scan_outputs[:, : self.hidden_size_per_head, :] / 
+                       scan_outputs[:, self.hidden_size_per_head :, :]
+
+        return self.out_proj(scan_outputs)
+\end{minted}
+\caption{PyTorch-style pseudocode of our \texttt{HedgeMamba} sequence mixer, which equips the vanilla Mamba SSM mixer with the Hedgehog feature map~\citep{zhang2024hedgehog} for Attention linearization.}
+\label{code::hedgemamba}
+\end{listing}
+
+
+
+Finally, in \cref{code::hedgehog} we report also our implementation of the Hedgehog projection operator, used within the HedgeMamba layer. Like in the original Hedgehog paper, the output of the feature map $\bb{\phi}$ \cref{eqn:hedgehog_MLP}, is duplicated by collating its opposite. As a nonlinearity, we apply a softmax operation \emph{along the embedding dimension}, instead of vanilla exponentiation as done in \cite{zhang2024hedgehog}: this is to guarantee better numerical stability.
+
+
+\begin{listing}[t!]
+\begin{minted}[fontsize=\small]{python} 
+# --- hedgehog projection module --- #
+class HedgehogProjection(nn.Module):
+    def __init__(self, config, head_size, bias=True):
+        super().__init__()
+        self.config = config
+        self.phi = nn.Linear(head_size, head_size, bias=bias)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # x.shape: [B, S, H, D]
+        # 
+        # B: batch size
+        # H: number of heads
+        # S: sequence length
+        # D: per head embedding size
+        x = self.phi(x)
+
+        # negative mapping enabled as in hedgehog
+        x = torch.cat([x, -x], dim=-1)  # [B, H, S, 2D]
+        
+        # NOTE: we use softmax as activation function here instead of 
+        # default exponential following hedgehog paper appendix to
+        # avoid numerical overflows; softmax is applied on embedding
+        # dimension here NOT sequence length as in standard softmax attention
+        return x.softmax(dim=-1)
+\end{minted}
+\caption{Implementation of the Hedgehog projection layer for Softmax Attention linearization (see \cref{sec:recipe:stage1} for details).}
+\label{code::hedgehog}
+\end{listing}
+
+
+% \section{Additional results}
+% \label{app::additional_results}
+
+
+% \paragraph{First stage distillation objective ablations} {preempted multiple times, takes 12d to finish, won't finish before supplementary}
+
+% \paragraph{Model size ablations} \tcb{410m stage 2 training won't finish before deadline, will have to skip these}
+
+% \paragraph{Distillation with Alpaca dataset} \tcb{need more time to figure out}
+
+% \section{Single layer experiments}
+% \tcr{(ran all these experiments again, will update figures with new results)}
+
+% % \tcr{Does it still make sense to include them at all?}
+% \paragraph{Experimental setup} We pick a single layer from Pythia-160M (attention-based) teacher model and distill it into a single-layer student model which uses an SSM-based sequence mixer module. To isolate the impact of the sequence mixing mechanism, we copy and freeze all the parameters except the Attention block from the teacher model. The frozen parameters include input and output embeddings, MLP layers, as well as most normalization layers. Since Attention behaves differently in layers at different depths \tcr{cite}, we consider distilling independently the 1st, 6th and 12th layer of the teacher model into a single-layer student model so to avoid overfitting our study to a layer at a specific depth. The same input is passed to both teacher and student, stemming from the corresponding layer to be distilled (first, middle or last), and we train to match the output embeddings via cosine similarity loss. We use the \tcr{Wikitext}~\cite{merity2016pointer} dataset with a sequence length of 1024 and batch size 48. For each model ablation, we sweep over peak learning rates \{1e-4, 2e-4, 4e-4\} and learning rate schedules \{cosine, fixed\} with 2K warm-up and decay to 1/10th of peak learning rate. We use zero-weight decay and do not clip gradients in these single-layer experiments. We train for 100K steps which we find is sufficient for convergence of all the experiments in this study. The designs of sequence mixing modules considered in this ablation are described next.
+
+% \textbf{Softmax Attention}
+% As a baseline, we consider distilling the teacher model back onto the same architecture, but with the Attention parameters freshly re-initialized randomly, while all other parameters are copied from the teacher. This serves as an oracle baseline, as well as a measure of the ideal performance of the distillation routine.
+
+% \textbf{Scaling \emph{number} of Mamba mixers}
+% In this study, we take a single Pythia transformer layer and swap attention with a Mamba-mixer module (\tcr{add small fig.}) which serves as an initial baseline. We also insert a learned layer-norm before this sequence mixing module instead of using the one from the teacher module, to help the sequence mixer module adapt the embeddings. During our initial experiments, we found that stacking multiple of these Mamba-mixers helps closing the performance gap with the teacher model, so we extend our analysis by scaling the number of Mamba mixers in the module up to the GPU memory limit (64 mixers for a A100 GPU) to see at which point the additional benefit saturates. Note that these experiments would be prohibitively expensive to run on the full-model; nonetheless, this single-layer setup serves as a good testbed to explore these limits.
+
+% \textbf{Scaling \emph{size} of Mamba mixers}
+% Our initial experiments also showcased another way to reduce the gap between teacher and student model: that is, by increasing the MLP expansion factor in Mamba, de-facto expanding the hidden state size of the Mamba mixer. Similarly to the study above, we scale the expansion factor until we hit the GPU memory limit, to see how this benefit saturates. We could fit an expansion factor of up to 64$\times$ on a single A100 GPU, corresponding to an expanded hidden size of $\sim50$k in the Mamba-mixer module. \tcr{comment on the fact that these two are naive explorations, mostly aimed at highlighting the limits of randomly distilling to mamba}
+
+% \textbf{Hedgehog attention}
+% As another baseline, we consider the vanilla Hedgehog approach~\cite{zhang2024hedgehog} that our distillation method builds upon, where a linearization of $\softmax$ Attention is obtained by learning a feature map approximating the exponential function. For this experiment, we directly substitute the Attention module with Hedgehog Attention and train to match the outputs of the teacher model, as described in the setup in \cref{sec:recipe}. We further improve this baseline by ablating different nonlinearities for the learnable feature map, and by stabilizing the exponential feature map proposed in the original work. This baseline is particularly useful as it indicates a reasonable lower bound for the performance of our improved method, described next.
+
+% \textbf{Hedgehog + Mamba} 
+% At last, we analyze the performance of the hybrid Hedgehog-Mamba architecture described in \cref{sec:recipe}, which lies at the core of our proposed distillation method. In this study, we expand the Linear Attention module in Hedgehog Attention by wrapping it within an SSM-based Mamba mixer. This helps generalizing Linear Attention by introducing the learnable attention mask, gating and short-convolution modules typical of Mamba. Experimenting with this architecture then highlight the advantages of these extra functionalities typical of Mamba.
+
+% \paragraph{Single-layer distillation results}
+% In choosing the ideal architecture, our considerations involve both the number of parameters used in the student layer as well as the attention distillation loss at convergence. For each of the architectures described above, we report these values in \cref{fig:single_layer_plots}.
+% When increasing the number of Mamba mixers in the student model, we observed improvements only up to 3 mixer blocks, after which we observed diminishing returns. Similarly, we found that the gap from $\softmax$ attention reduces by increasing the SSM hidden state size only up to an expansion factor of 16, after the optimization started showing instabilities. Already with an expansion factor of 16$\times$, however, training a full model would be prohibitively expensive, so we did not pursue this direction further.
+
+% \begin{figure}
+% \centering
+% \includegraphics[width=\linewidth]{figs/single_layer_plots_nopos.png}
+% \newline
+% \hspace*{.25in}
+% \includegraphics[width=0.9\linewidth]{figs/single_layer_legend.png}
+% \caption{Single-layer distillation plots. X-axis shows number of trainable params in a single sequence mixer module. \tcb{Our Hedgehog++ (Hedgehog with softplus layer-norm feature map) and Hedgehog-Mamba variant results are pending for these single-layer experiments which we believe will close the gap quite a bit with softmax-attention judging by trends on full-model distillation.}}
+% \label{fig:single_layer_plots}
+% \end{figure}

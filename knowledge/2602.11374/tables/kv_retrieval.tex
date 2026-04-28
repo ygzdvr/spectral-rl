@@ -1,0 +1,84 @@
+
+\begin{table}[H]
+    \centering
+    \small
+    \setlength{\tabcolsep}{3.5pt} %
+    
+    \begin{minipage}[t]{0.48\textwidth}
+        \centering
+        \caption{
+        \textbf{Teacher Ablation (Llama-3.2-1B).} 
+        To guide our retention strategy, we rank the teacher's attention heads by their contribution to KV-Retrieval. We list the \textbf{top 40 heads} where removal causes the sharpest accuracy drops (lower Acc = higher importance). Note the clustering in upper layers (8, 9, 10), which informs the placement of attention anchors in the hybrid student.
+        }
+        \label{tab:kv_retrieval_comparison}
+        \vspace{2mm} %
+        \begin{tabular}[t]{c|ccc@{\hskip 0.3cm}c|ccc}
+            \toprule
+            & \multicolumn{3}{c}{\textbf{Column A}} & & \multicolumn{3}{c}{\textbf{Column B}} \\ 
+            \cmidrule(lr){2-4} \cmidrule(lr){6-8} 
+            \textbf{\#} & \textbf{Layer} & \textbf{Head} & \textbf{Acc} &
+            \textbf{\#} & \textbf{Layer} & \textbf{Head} & \textbf{Acc} \\
+            \midrule
+            1  &  9 & 25 & 0.061 & 21 &  8 & 21 & 0.168 \\
+            2  &  4 &  4 & 0.092 & 22 &  5 & 27 & 0.169 \\
+            3  & 10 & 26 & 0.123 & 23 &  6 & 15 & 0.170 \\
+            4  &  0 & 20 & 0.132 & 24 & 15 & 14 & 0.171 \\
+            5  &  8 & 20 & 0.132 & 25 &  8 & 30 & 0.173 \\
+            6  &  8 & 19 & 0.144 & 26 &  9 & 12 & 0.173 \\
+            7  &  8 & 16 & 0.146 & 27 &  3 &  8 & 0.175 \\
+            8  &  7 & 22 & 0.148 & 28 &  4 &  6 & 0.175 \\
+            9  & 10 & 20 & 0.148 & 29 &  5 &  4 & 0.175 \\
+            10 &  5 &  5 & 0.150 & 30 &  0 & 11 & 0.177 \\
+            11 &  7 & 13 & 0.153 & 31 &  3 & 15 & 0.178 \\
+            12 & 11 &  8 & 0.153 & 32 &  5 &  1 & 0.178 \\
+            13 &  1 & 28 & 0.154 & 33 &  5 & 13 & 0.179 \\
+            14 &  4 & 26 & 0.157 & 34 &  4 & 11 & 0.180 \\
+            15 &  5 & 18 & 0.159 & 35 & 12 &  3 & 0.180 \\
+            16 &  5 & 31 & 0.159 & 36 &  0 &  3 & 0.181 \\
+            17 &  0 &  7 & 0.162 & 37 &  3 & 16 & 0.181 \\
+            18 &  3 & 29 & 0.165 & 38 &  5 & 17 & 0.181 \\
+            19 & 10 &  9 & 0.166 & 39 &  7 & 24 & 0.181 \\
+            20 &  6 & 31 & 0.168 & 40 &  8 &  5 & 0.181 \\
+            \bottomrule
+        \end{tabular}
+    \end{minipage}%
+    \hfill
+    \begin{minipage}[t]{0.48\textwidth}
+        \centering
+        \caption{
+        \textbf{Student Ablation (Hybrid-Llama).} 
+        We validate the student model (20 Attn, 492 SSM heads) by ablating components individually. We report the most sensitive heads from each group. \textbf{Bold} values indicate a drop below 0.7 accuracy. Results show 11/20 attention heads are critical vs. only 5/492 SSM heads, confirming that retrieval is effectively offloaded to attention.
+        }
+        \label{tab:kv_retrieval_hybrid}
+        \vspace{2mm} %
+        \begin{tabular}[t]{c|ccc@{\hskip 0.3cm}ccc}
+            \toprule
+             & \multicolumn{3}{c}{\textbf{SSM Heads}} & 
+            \multicolumn{3}{c}{\textbf{Attn Heads}} \\
+            \cmidrule(lr){2-4} \cmidrule(lr){5-7} 
+            \# & \textbf{Layer} & \textbf{Head} & \textbf{Acc} & \textbf{Layer} & \textbf{Head} & \textbf{Acc} \\
+            \midrule
+            1  &  9 & 22 & \textbf{0.016} & 8 & 0 & \textbf{0.001} \\
+            2  &  1 &  1 & \textbf{0.504} & 8 & 1 & \textbf{0.005} \\
+            3  &  4 & 15 & \textbf{0.561} & 0 & 0 & \textbf{0.007} \\
+            4  &  9 &  9 & \textbf{0.632} & 10 & 1 & \textbf{0.028} \\
+            5  &  7 & 13 & \textbf{0.673} & 7 & 1 & \textbf{0.093} \\
+            6  &  8 &  1 & 0.723 &  9 &  0 & \textbf{0.333} \\
+            7  &  2 & 17 & 0.734 &  8 &  2 & \textbf{0.360} \\
+            8  &  8 & 18 & 0.749 & 10 &  0 & \textbf{0.589} \\
+            9  &  0 & 21 & 0.750 &  5 &  0 & \textbf{0.642} \\
+            10 & 10 &  7 & 0.758 &  5 &  2 & \textbf{0.663} \\
+            11 &  6 & 18 & 0.761 &  1 &  0 & \textbf{0.689} \\
+            12 &  4 & 18 & 0.762 &  7 &  0 & 0.779 \\
+            13 &  4 &  0 & 0.763 &  3 &  0 & 0.791 \\
+            14 &  8 & 31 & 0.765 &  4 &  0 & 0.798 \\
+            15 &  1 &  3 & 0.766 &  4 &  1 & 0.806 \\
+            16 &  0 &  2 & 0.767 &  5 &  1 & 0.814 \\
+            17 &  4 & 20 & 0.767 & 10 &  2 & 0.818 \\
+            18 &  6 &  9 & 0.768 & 11 &  0 & 0.820 \\
+            19 &  1 &  8 & 0.771 & 6 &  0 & 0.890 \\
+            20 &  5 &  9 & 0.774 & 0 &  1 & 0.891 \\
+            \bottomrule
+        \end{tabular}
+    \end{minipage}
+\end{table}

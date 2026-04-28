@@ -1,0 +1,45 @@
+\begin{table*}[t]
+\centering
+\caption{
+\textbf{Reducing state size has minimal impact when retrieval is handled by attention.}
+Performance of \textsc{Llamba-1B} with varying SSM state dimensions (\texttt{d\_state}), keeping the top 20 retrieval-critical attention heads fixed. Benchmarks follow the setup in \Cref{tab:performance_comparison}. Reducing \texttt{d\_state} from 64 to 8 yields minimal performance loss across both knowledge-focused and retrieval-heavy tasks, showing that most retrieval load is offloaded to attention. Further reduction to 4 leads to degradation on retrieval-heavy tasks, suggesting that while attention handles the bulk of retrieval, the SSM still provides auxiliary support.
+}
+\label{tab:state_size_comparison}
+
+\small
+\renewcommand{\arraystretch}{0.95}
+\setlength{\tabcolsep}{4pt}
+
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}} c
+c c c c c c c
+c c c c c c}
+\toprule
+\multirow{2}{*}{\shortstack{\textsc{State} \\ \textsc{Size}}} &
+\multicolumn{7}{c}{\textsc{Knowledge-focused}} &
+\multicolumn{6}{c}{\textsc{Retrieval-Heavy}} \\
+\cmidrule(r){2-8} \cmidrule(l){9-14}
+& ARC-C & ARC-E & PIQA & WG & HS & OBQA & \textsc{Cov} &
+LMB & MMLU & GSM8K & SWDE & KV-Ret & \textsc{Cov} \\
+\midrule
+4  & 
+37.4 & 68.2 & 74.6 & 61.6 & 60.2 & 37.6 & \textbf{101.0} &
+50.6 & 37.0 & 27.8 & 69.0 & 72.6 & \textbf{81.0} \\
+8  & 
+38.1 & 69.6 & 74.0 & 61.9 & 61.3 & 38.2 & \textbf{102.1} & 
+51.1 & 41.0 & 30.1 & 71.0 & 90.0 & \textbf{90.0} \\
+16 & 
+36.8 & 68.2 & 73.6 & 61.4 & 58.2 & 35.4 & \textbf{99.3} & 
+53.2 & 40.3 & 32.1 & 71.0 & 95.4 & \textbf{92.1} \\
+32 & 
+36.9 & 68.0 & 73.6 & 61.1 & 58.6 & 36.2 & \textbf{99.5} & 
+53.1 & 41.6 & 32.3 & 71.8 & 97.0 & \textbf{93.3} \\
+64 & 
+38.2 & 69.3 & 74.5 & 62.9 & 61.1 & 36.5 & \textbf{101.9} & 
+55.0 & 43.0 & 34.0 & 72.5 & 99.3 & \textbf{95.8} \\
+\bottomrule
+\end{tabular*}
+\end{table*}
+
+
+
+
