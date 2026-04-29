@@ -6,6 +6,7 @@ __pycache__/
 runs/
 exports/
 wandb/
+data/
 *.egg-info/
 .claude/worktrees/
 core.*
